@@ -16,6 +16,7 @@ namespace AuraWindows
         private Forms.NotifyIcon? _trayIcon;
         private UiaScanner? _scanner;
         private AgentEngine? _engine;
+        private EffectsWindow? _effectsWindow;
         private OverlayWindow? _overlay;
         private SettingsWindow? _settingsWindow;
 
@@ -33,9 +34,12 @@ namespace AuraWindows
             }
 
             _scanner = new UiaScanner();
+            _effectsWindow = new EffectsWindow();
+            _effectsWindow.Show();
+            _effectsWindow.Visibility = Visibility.Hidden;
             _overlay = new OverlayWindow(_scanner);
             _engine = new AgentEngine(_scanner, _overlay);
-            _overlay.AttachEngine(_engine, OpenSettingsWindow);
+            _overlay.AttachEngine(_engine, OpenSettingsWindow, _effectsWindow);
             _overlay.Show();
 
             InitTrayIcon();
@@ -111,6 +115,7 @@ namespace AuraWindows
             catch { }
             try { _settingsWindow?.Close(); } catch { }
             try { _overlay?.Close(); } catch { }
+            try { _effectsWindow?.Close(); } catch { }
             try { _singleInstanceMutex?.ReleaseMutex(); _singleInstanceMutex?.Dispose(); } catch { }
             Shutdown();
         }

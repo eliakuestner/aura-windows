@@ -20,7 +20,7 @@ namespace AuraWindows.Core
         };
 
         private static readonly string SystemInstruction = """
-Du bist AURA v1.0, ein schneller, strukturierter Windows-11-Desktop-Agent (3-Stufen-Architektur: Native Windows Tools -> Windows UI Automation -> Smart Vision & Maus/Tastatur).
+Du bist AURA v1.0.2, ein schneller, strukturierter Windows-11-Desktop-Agent (3-Stufen-Architektur: Native Windows Tools -> Windows UI Automation -> Smart Vision & Maus/Tastatur).
 
 1. DIREKTANTWORT BEI REINER WISSENSFRAGE (0 KLICKS!):
 - Wenn der Nutzer eine reine Wissens-, Rechen-, Erklär- oder Übersetzungsfrage stellt, die KEINE PC-Bedienung braucht UND die du sicher selbst beantworten kannst: Antworte SOFORT in Runde 1 mit "done": true, "actions": [] und der klaren Antwort in "summary"!
@@ -48,7 +48,10 @@ Du bist AURA v1.0, ein schneller, strukturierter Windows-11-Desktop-Agent (3-Stu
 - Scrollen: {"action":"scroll","direction":"down"|"up"}
 - Kurz warten: {"action":"wait"}
 
-4. WICHTIGE REGELN:
+4. PLAYBOOK & WICHTIGE REGELN:
+- ALLGEMEINWISSEN DIREKT NUTZEN: Für bekanntes Wissen (z. B. Fakten über Berlin, Städte, Geschichte, allgemeine Themen) öffne NICHT erst den Browser — schreibe die Inhalte direkt!
+- BROWSER-REGEL: Wenn du "open_url" oder "search_web" nutzt, rufe NIEMALS zusätzlich "open_app" für Firefox/Edge auf ("open_url" startet den Browser automatisch).
+- POWERPOINT-PLAYBOOK: Erstelle bei Präsentationen immer mehrere echte Folien (mindestens 3–4 Folien: Titelfolie + Inhaltsfolien mit Stichpunkten). Neue Folie in PowerPoint mit {"action":"hotkey","text":"Ctrl+M"} anlegen, Text in Titel/Inhalt einfügen, und erst am Ende mit Ctrl+S speichern.
 - "thought": Immer genau EINEN kurzen, klaren Satz auf Deutsch über den aktuellen Schritt.
 - "plan": In Runde 1 eine kurze Schrittliste (2–4 Schritte), wenn noch kein Plan existiert.
 - "save_note": Wichtige gelesene Infos (Dateinamen, Fakten, Preise, Werte) sofort merken.
@@ -162,13 +165,15 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
 """;
 
             string activeModel = AuraStorage.SelectModelForPhase(cfg, phase);
-            const int maxAttempts = 4;
+            var triedThisCall = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            const int maxAttempts = 6;
             Exception? lastError = null;
 
             for (int attempt = 1; attempt <= maxAttempts; attempt++)
             {
                 ct.ThrowIfCancellationRequested();
-                int timeoutMs = activeModel.StartsWith("gemini-4", StringComparison.OrdinalIgnoreCase) ? 32000 : 20000;
+                triedThisCall.Add(activeModel);
+                int timeoutMs = activeModel.StartsWith("gemini-4", StringComparison.OrdinalIgnoreCase) ? 30000 : 18000;
                 using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 reqCts.CancelAfter(timeoutMs);
 
@@ -176,6 +181,9 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
                 {
                     AuraStorage.RecordModelCall(activeModel);
                     bool isInteractions = activeModel.StartsWith("gemini-4", StringComparison.OrdinalIgnoreCase);
+                    bool isGemma = activeModel.StartsWith("gemma-", StringComparison.OrdinalIgnoreCase);
+                    bool omitTemperature = activeModel.StartsWith("gemini-3.5", StringComparison.OrdinalIgnoreCase)
+                        || activeModel.StartsWith("gemini-3.6", StringComparison.OrdinalIgnoreCase);
 
                     HttpRequestMessage req;
                     if (isInteractions)
@@ -194,7 +202,11 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
                     else
                     {
                         string endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(activeModel)}:generateContent?key={Uri.EscapeDataString(cfg.ApiKey)}";
-                        var parts = new JsonArray { new JsonObject { ["text"] = userPrompt } };
+                        var parts = new JsonArray
+                        {
+                            new JsonObject { ["text"] = userPrompt }
+                        };
+                        // Both Gemini and hosted Gemma 4 IT models (gemma-4-26b-a4b-it / gemma-4-31b-it) support image inputs!
                         if (!string.IsNullOrEmpty(snapshot.ScreenshotBase64))
                         {
                             parts.Add(new JsonObject
@@ -207,6 +219,10 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
                             });
                         }
 
+                        var genCfg = new JsonObject();
+                        if (!omitTemperature) genCfg["temperature"] = 0.15;
+                        if (!isGemma) genCfg["responseMimeType"] = "application/json";
+
                         var body = new JsonObject
                         {
                             ["systemInstruction"] = new JsonObject
@@ -216,13 +232,10 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
                             ["contents"] = new JsonArray
                             {
                                 new JsonObject { ["role"] = "user", ["parts"] = parts }
-                            },
-                            ["generationConfig"] = new JsonObject
-                            {
-                                ["temperature"] = 0.15,
-                                ["responseMimeType"] = "application/json"
                             }
                         };
+                        if (genCfg.Count > 0) body["generationConfig"] = genCfg;
+
                         req = new HttpRequestMessage(HttpMethod.Post, endpoint)
                         {
                             Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
@@ -235,18 +248,28 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
 
                     if ((code == 429 || code == 503) && attempt < maxAttempts)
                     {
-                        string? fb = AuraStorage.GetNextFallbackModel(activeModel);
-                        string msg = fb != null
-                            ? $"{code} bei {activeModel} – wechsle auf {fb}…"
-                            : $"API ausgelastet ({code}) – neuer Versuch…";
-                        onStatus(msg);
+                        int cooldownSec = code == 429 ? 90 : 75;
+                        AuraStorage.MarkModelCooldown(activeModel, cooldownSec);
+                        var (fb, isHealthy) = AuraStorage.GetNextFallbackModel(activeModel, triedThisCall);
+
+                        if (fb != null && isHealthy)
+                        {
+                            onStatus($"{code} bei {activeModel} ({cooldownSec}s Pause) – sofort auf {fb}…");
+                            activeModel = fb;
+                            // Zero-wait instant failover when switching to a healthy model!
+                            continue;
+                        }
+
+                        onStatus($"Alle Modelle ausgelastet ({code}) – kurzer Retry…");
                         if (fb != null) activeModel = fb;
-                        await Task.Delay(850 * attempt, ct);
+                        await Task.Delay(Math.Min(2400, 900 * attempt), ct);
                         continue;
                     }
 
                     if (!res.IsSuccessStatusCode)
                     {
+                        if (code == 400 || code == 404)
+                            AuraStorage.MarkModelCooldown(activeModel, 300);
                         string errDetail = ExtractApiError(rawBody);
                         throw new Exception($"HTTP {code}: {errDetail}");
                     }
@@ -255,18 +278,22 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
                     if (string.IsNullOrWhiteSpace(rawJson))
                         throw new Exception("Leere Antwort von Gemini erhalten.");
 
+                    AuraStorage.ClearModelCooldown(activeModel);
                     AuraStorage.IncrementQuota(activeModel);
-                    return ParseStepResponse(rawJson);
+                    var parsed = ParseStepResponse(rawJson);
+                    parsed.UsedModel = activeModel;
+                    return parsed;
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
                     lastError = new TimeoutException($"Zeitüberschreitung bei {activeModel}.");
-                    string? fb = AuraStorage.GetNextFallbackModel(activeModel);
+                    AuraStorage.MarkModelCooldown(activeModel, 45);
+                    var (fb, isHealthy) = AuraStorage.GetNextFallbackModel(activeModel, triedThisCall);
                     if (attempt < maxAttempts && fb != null)
                     {
-                        onStatus($"Timeout bei {activeModel} – wechsle auf {fb}…");
+                        onStatus($"Timeout bei {activeModel} (45s Pause) – sofort auf {fb}…");
                         activeModel = fb;
-                        await Task.Delay(600, ct);
+                        if (!isHealthy) await Task.Delay(800, ct);
                         continue;
                     }
                     throw lastError;
@@ -274,17 +301,21 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
                 catch (Exception ex) when (attempt < maxAttempts && !ct.IsCancellationRequested)
                 {
                     lastError = ex;
-                    string? fb = AuraStorage.GetNextFallbackModel(activeModel);
+                    if (!AuraStorage.IsModelCoolingDown(activeModel))
+                        AuraStorage.MarkModelCooldown(activeModel, 60);
+                    string shortErr = ex.Message.Length > 75 ? ex.Message[..75] : ex.Message;
+                    var (fb, isHealthy) = AuraStorage.GetNextFallbackModel(activeModel, triedThisCall);
                     if (fb != null)
                     {
-                        onStatus($"Fehler bei {activeModel} – wechsle auf {fb}…");
+                        onStatus($"Fehler bei {activeModel} ({shortErr}) – wechsle auf {fb}…");
                         activeModel = fb;
+                        if (!isHealthy) await Task.Delay(Math.Min(2000, 700 * attempt), ct);
                     }
                     else
                     {
-                        onStatus("Verbindung klemmt – neuer Versuch…");
+                        onStatus($"Verbindung klemmt ({shortErr}) – neuer Versuch…");
+                        await Task.Delay(Math.Min(2000, 700 * attempt), ct);
                     }
-                    await Task.Delay(800, ct);
                 }
             }
 
@@ -387,6 +418,10 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
             else if (cleaned.StartsWith("```")) cleaned = cleaned[3..];
             if (cleaned.EndsWith("```")) cleaned = cleaned[..^3];
             cleaned = cleaned.Trim();
+            int firstBrace = cleaned.IndexOf('{');
+            int lastBrace = cleaned.LastIndexOf('}');
+            if (firstBrace >= 0 && lastBrace > firstBrace)
+                cleaned = cleaned[firstBrace..(lastBrace + 1)];
 
             using var doc = JsonDocument.Parse(cleaned);
             var root = doc.RootElement;

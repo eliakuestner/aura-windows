@@ -50,12 +50,16 @@ namespace AuraWindows.UI
             CfgVision.IsChecked = cfg.VisionEnabled;
             CfgSafety.IsChecked = cfg.SafetyGuard;
             CfgTts.IsChecked = cfg.TtsEnabled;
+            CfgScreenEffects.IsChecked = cfg.ScreenEffectsEnabled;
             CfgBubble.IsChecked = cfg.AutoShowBubble;
 
             CfgModel.SelectedIndex = cfg.Model switch
             {
                 "gemini-3.1-flash-lite" => 1,
-                "gemini-4-hydrogen" => 2,
+                "gemini-3.6-flash" => 2,
+                "gemma-4-26b-a4b-it" => 3,
+                "gemma-4-31b-it" => 4,
+                "gemini-4-hydrogen" => 5,
                 _ => 0
             };
 
@@ -67,9 +71,11 @@ namespace AuraWindows.UI
             var q = AuraStorage.GetQuotaState();
             int f35 = q.Counts.TryGetValue("gemini-3.5-flash-lite", out int a) ? a : 0;
             int f31 = q.Counts.TryGetValue("gemini-3.1-flash-lite", out int b) ? b : 0;
+            int f36 = q.Counts.TryGetValue("gemini-3.6-flash", out int f) ? f : 0;
+            int g4 = (q.Counts.TryGetValue("gemma-4-26b-a4b-it", out int g1) ? g1 : 0) + (q.Counts.TryGetValue("gemma-4-31b-it", out int g2) ? g2 : 0);
             int h4 = q.Counts.TryGetValue("gemini-4-hydrogen", out int c) ? c : 0;
             int mem = AuraStorage.GetSessionMemory().Count;
-            TxtQuotaInfo.Text = $"Heute: 3.5-Lite {f35}/500 · 3.1-Lite {f31}/500 · H4 {h4}/20 · Memory: {mem}";
+            TxtQuotaInfo.Text = $"Heute: 3.5L {f35}/500 · 3.1L {f31}/500 · 3.6F {f36}/250 · Gemma4 {g4} · H4 {h4}/20 · Mem: {mem}";
 
             var dev = DeviceScanner.GetOrScanProfile();
             TxtDeviceSummary.Text = $"PC: {dev.MachineName} · {dev.Apps.Count} installierte Apps indexiert (Stand: {dev.ScannedAt})";
@@ -89,6 +95,7 @@ namespace AuraWindows.UI
             existing.VisionEnabled = CfgVision.IsChecked == true;
             existing.SafetyGuard = CfgSafety.IsChecked == true;
             existing.TtsEnabled = CfgTts.IsChecked == true;
+            existing.ScreenEffectsEnabled = CfgScreenEffects.IsChecked == true;
             existing.AutoShowBubble = CfgBubble.IsChecked == true;
             return existing;
         }

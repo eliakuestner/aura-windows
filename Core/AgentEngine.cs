@@ -14,6 +14,7 @@ namespace AuraWindows.Core
         void OnHudUpdate(bool running, int round, int maxRounds, string message, string phase);
         void OnResult(string text, bool speak);
         void OnToast(string text, string type);
+        void OnVisualClick(int screenX, int screenY);
         Task<bool> AskConfirmAsync(string prompt);
         Task<bool> AskContinueAsync(string prompt);
     }
@@ -168,7 +169,7 @@ namespace AuraWindows.Core
                     if (!string.IsNullOrWhiteSpace(response.SaveNote)) notes.Add(response.SaveNote.Trim());
                     if (!string.IsNullOrWhiteSpace(response.Thought)) lastThought = response.Thought.Trim();
 
-                    AuraStorage.DebugLog("AI", $"Gedanke: \"{lastThought}\" | done={response.Done} | fail={response.Fail} | Aktionen={response.Actions.Count}");
+                    AuraStorage.DebugLog("AI", $"[{response.UsedModel}] Gedanke: \"{lastThought}\" | done={response.Done} | fail={response.Fail} | Aktionen={response.Actions.Count}");
                     _ui.OnHudUpdate(true, round, maxRounds, lastThought, "acting");
 
                     if (response.Fail)
@@ -304,6 +305,8 @@ namespace AuraWindows.Core
                                             bool allowed = await _ui.AskConfirmAsync($"„{el.Label}“ klicken?");
                                             if (!allowed) { Stop(silent: false); return; }
                                         }
+                                        if (!el.Bounds.IsEmpty)
+                                            _ui.OnVisualClick((int)Math.Round(el.Bounds.Left + el.Bounds.Width / 2.0), (int)Math.Round(el.Bounds.Top + el.Bounds.Height / 2.0));
                                         var (ok, detail) = await _scanner.ClickElementAsync(
                                             el,
                                             rightClick: act.Action == "right_click",
@@ -315,6 +318,7 @@ namespace AuraWindows.Core
                                     else if (act.X.HasValue && act.Y.HasValue)
                                     {
                                         var pt = InputController.ResolveScreenPoint(act.X.Value, act.Y.Value, snap.MonitorBounds);
+                                        _ui.OnVisualClick(pt.X, pt.Y);
                                         await InputController.ClickAbsoluteAsync(pt.X, pt.Y, act.Action == "right_click", act.Action == "double_click");
                                         anyProgress = true;
                                         lastActionWasUnsentType = false;
@@ -334,6 +338,7 @@ namespace AuraWindows.Core
                                 case "click_at":
                                 {
                                     var pt = InputController.ResolveScreenPoint(act.X ?? 0.5, act.Y ?? 0.5, snap.MonitorBounds);
+                                    _ui.OnVisualClick(pt.X, pt.Y);
                                     await InputController.ClickAbsoluteAsync(pt.X, pt.Y);
                                     anyProgress = true;
                                     lastActionWasUnsentType = false;

@@ -33,7 +33,7 @@
         </Ellipse>
         <StackPanel>
           <TextBlock Text="AURA" FontSize="15" FontWeight="Bold" Foreground="#FAFAFA" />
-          <TextBlock Text="v1.0.0 · Native Windows 11 Agent (Alt+A)" FontSize="11" Foreground="#71717A" />
+          <TextBlock Text="v1.0.2 · Native Windows 11 Agent (Alt+A)" FontSize="11" Foreground="#71717A" />
         </StackPanel>
       </StackPanel>
       <Button HorizontalAlignment="Right"
@@ -82,6 +82,9 @@
             <ComboBox x:Name="CfgModel" Height="36" Background="#18181B" Foreground="#111113" BorderBrush="#27272A" VerticalContentAlignment="Center">
               <ComboBoxItem Content="gemini-3.5-flash-lite" />
               <ComboBoxItem Content="gemini-3.1-flash-lite" />
+              <ComboBoxItem Content="gemini-3.6-flash" />
+              <ComboBoxItem Content="gemma-4-26b-a4b-it" />
+              <ComboBoxItem Content="gemma-4-31b-it" />
               <ComboBoxItem Content="gemini-4-hydrogen" />
             </ComboBox>
           </StackPanel>
@@ -97,10 +100,11 @@
         <!-- Options Card -->
         <Border Background="#18181B" CornerRadius="12" Padding="14" BorderBrush="#27272A" BorderThickness="1" Margin="0,0,0,12">
           <StackPanel>
-            <CheckBox x:Name="CfgAutoRoute" Content="Auto-Routing (Dual-Pool 3.5 + 3.1 Flash-Lite)" Foreground="#E4E4E7" Margin="0,0,0,9" IsChecked="True" />
+            <CheckBox x:Name="CfgAutoRoute" Content="Smart Auto-Routing (Pool + 503/429 Cooldown)" Foreground="#E4E4E7" Margin="0,0,0,9" IsChecked="True" />
             <CheckBox x:Name="CfgVision" Content="Smarte Vision-Screenshots (aktiver Monitor)" Foreground="#E4E4E7" Margin="0,0,0,9" IsChecked="True" />
             <CheckBox x:Name="CfgSafety" Content="Safety-Guard (Bestätigung bei Löschen, Kaufen &amp; PowerShell)" Foreground="#E4E4E7" Margin="0,0,0,9" IsChecked="True" />
             <CheckBox x:Name="CfgTts" Content="Sprachausgabe (Windows TTS Kurzansagen)" Foreground="#E4E4E7" Margin="0,0,0,9" />
+            <CheckBox x:Name="CfgScreenEffects" Content="Wabernder Bildschirmeffekt &amp; Randleuchten beim Arbeiten" Foreground="#E4E4E7" Margin="0,0,0,9" IsChecked="True" />
             <CheckBox x:Name="CfgBubble" Content="Schwebenden Orb anzeigen (Alt+A / Strg+Alt+S Not-Aus)" Foreground="#E4E4E7" IsChecked="True" />
           </StackPanel>
         </Border>

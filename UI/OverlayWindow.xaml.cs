@@ -17,6 +17,7 @@ namespace AuraWindows.UI
         private const uint VkS = 0x53;
 
         private readonly UiaScanner _scanner;
+        private EffectsWindow? _effectsWindow;
         private AgentEngine? _engine;
         private Action? _openSettingsAction;
 
@@ -29,7 +30,7 @@ namespace AuraWindows.UI
         private bool _running;
         private bool _thinking;
         private bool _pillOpen;
-        private double _orbPhase;
+
         private double _bubbleXRatio = 0.5;
         private bool _isDragging;
         private bool _dragMoved;
@@ -62,10 +63,11 @@ namespace AuraWindows.UI
             };
         }
 
-        public void AttachEngine(AgentEngine engine, Action openSettingsAction)
+        public void AttachEngine(AgentEngine engine, Action openSettingsAction, EffectsWindow effectsWindow)
         {
             _engine = engine;
             _openSettingsAction = openSettingsAction;
+            _effectsWindow = effectsWindow;
         }
 
         private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -75,6 +77,7 @@ namespace AuraWindows.UI
             _hwndSource?.AddHook(WndProc);
 
             SetNoActivate(true);
+            NativeMethods.ExcludeFromCapture(_hwnd);
 
             // Global Hotkeys: Alt+A (Toggle Prompt), Ctrl+Alt+S (Emergency Stop)
             NativeMethods.RegisterHotKey(_hwnd, HotkeyToggleId, NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT, VkA);
@@ -113,6 +116,7 @@ namespace AuraWindows.UI
             var cfg = AuraStorage.LoadConfig();
             _bubbleXRatio = Math.Clamp(cfg.BubbleXRatio, 0.08, 0.92);
             Visibility = cfg.AutoShowBubble ? Visibility.Visible : Visibility.Hidden;
+            _effectsWindow?.SetEnabled(cfg.ScreenEffectsEnabled);
             PositionOnPrimaryWorkArea();
         }
 
@@ -124,12 +128,18 @@ namespace AuraWindows.UI
             ApplyConfig();
         }
 
+        private void SyncEffectsOrigin()
+        {
+            _effectsWindow?.SetOrbOrigin(Left + Width / 2.0, Top + 52.0);
+        }
+
         private void PositionOnPrimaryWorkArea()
         {
             var wa = SystemParameters.WorkArea;
             double targetCenterX = wa.Left + wa.Width * _bubbleXRatio;
             Left = Math.Clamp(targetCenterX - Width / 2.0, wa.Left + 8, wa.Right - Width - 8);
             Top = wa.Top + 4;
+            SyncEffectsOrigin();
         }
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -154,33 +164,7 @@ namespace AuraWindows.UI
         private void OrbTimer_Tick(object? sender, EventArgs e)
         {
             if (Visibility != Visibility.Visible) return;
-            double speed = _thinking ? 0.14 : (_running ? 0.08 : 0.04);
-            _orbPhase += speed;
-
-            double breath = Math.Sin(_orbPhase);
-            double orbScale = 1.0 + breath * (_thinking ? 0.085 : (_running ? 0.055 : 0.03));
-            double auraScale = 1.0 + Math.Cos(_orbPhase * 0.85) * (_thinking ? 0.18 : 0.10);
-
-            OrbScale.ScaleX = orbScale;
-            OrbScale.ScaleY = orbScale;
-            AuraScale.ScaleX = auraScale;
-            AuraScale.ScaleY = auraScale;
-
-            // Smooth color pulse toward violet/cyan when thinking
-            if (_thinking)
-            {
-                double mix = (Math.Sin(_orbPhase * 0.9) + 1.0) * 0.5;
-                byte r = (byte)(56 + mix * 110);
-                byte g = (byte)(189 - mix * 65);
-                byte b = (byte)(248);
-                OrbStop2.Color = Color.FromRgb(r, g, b);
-                AuraStop1.Color = Color.FromArgb(165, r, g, b);
-            }
-            else
-            {
-                OrbStop2.Color = Color.FromRgb(56, 189, 248);
-                AuraStop1.Color = Color.FromArgb(153, 125, 211, 252);
-            }
+            LiquidOrb.StepFrame();
         }
 
         public void TogglePromptPill(bool? forceOpen = null)
@@ -206,6 +190,7 @@ namespace AuraWindows.UI
             {
                 PromptBorder.Visibility = Visibility.Collapsed;
                 SetNoActivate(true);
+            NativeMethods.ExcludeFromCapture(_hwnd);
             }
         }
 
@@ -225,6 +210,7 @@ namespace AuraWindows.UI
             FollowUpInput.Text = "";
             ResultBorder.Visibility = Visibility.Collapsed;
             SetNoActivate(true);
+            NativeMethods.ExcludeFromCapture(_hwnd);
             _engine?.StartFollowUp(goal);
         }
 
@@ -248,6 +234,7 @@ namespace AuraWindows.UI
             {
                 var wa = SystemParameters.WorkArea;
                 Left = Math.Clamp(_dragStartLeft + dx, wa.Left + 8, wa.Right - Width - 8);
+                SyncEffectsOrigin();
             }
         }
 
@@ -325,6 +312,7 @@ namespace AuraWindows.UI
         {
             ResultBorder.Visibility = Visibility.Collapsed;
             SetNoActivate(true);
+            NativeMethods.ExcludeFromCapture(_hwnd);
         }
 
         private void ToastBorder_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -337,6 +325,7 @@ namespace AuraWindows.UI
         {
             DialogBorder.Visibility = Visibility.Collapsed;
             SetNoActivate(true);
+            NativeMethods.ExcludeFromCapture(_hwnd);
             _pendingDialogTcs?.TrySetResult(true);
             _pendingDialogTcs = null;
         }
@@ -345,6 +334,7 @@ namespace AuraWindows.UI
         {
             DialogBorder.Visibility = Visibility.Collapsed;
             SetNoActivate(true);
+            NativeMethods.ExcludeFromCapture(_hwnd);
             _pendingDialogTcs?.TrySetResult(false);
             _pendingDialogTcs = null;
         }
@@ -356,6 +346,9 @@ namespace AuraWindows.UI
             {
                 _running = running;
                 _thinking = running && (phase == "thinking" || phase == "verifying");
+                LiquidOrb.SetState(_running, _thinking);
+                SyncEffectsOrigin();
+                _effectsWindow?.SetAgentState(_running, _thinking);
                 StopBadge.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
 
                 if (running)
@@ -366,6 +359,7 @@ namespace AuraWindows.UI
                     ToastBorder.Visibility = Visibility.Collapsed;
                     _pillOpen = false;
                     SetNoActivate(true);
+            NativeMethods.ExcludeFromCapture(_hwnd);
 
                     if (phase != "paused")
                     {
@@ -400,6 +394,11 @@ namespace AuraWindows.UI
                 SetNoActivate(false);
             });
             if (speak) InputController.SpeakAsync(text);
+        }
+
+        public void OnVisualClick(int screenX, int screenY)
+        {
+            Dispatcher.BeginInvoke(() => _effectsWindow?.TriggerClickRipple(screenX, screenY));
         }
 
         public void OnToast(string text, string type)

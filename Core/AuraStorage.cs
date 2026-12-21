@@ -29,16 +29,39 @@ namespace AuraWindows.Core
 
         public static readonly Dictionary<string, int> ModelDailyLimits = new()
         {
-            ["gemini-4-hydrogen"] = 20,
             ["gemini-3.5-flash-lite"] = 500,
             ["gemini-3.1-flash-lite"] = 500,
-            ["gemma-4-26b"] = 14400
+            ["gemini-3.6-flash"] = 250,
+            ["gemma-4-26b-a4b-it"] = 14400,
+            ["gemma-4-31b-it"] = 14400,
+            ["gemini-4-hydrogen"] = 20
         };
 
-        private static readonly string[] FastPool = { "gemini-3.5-flash-lite", "gemini-3.1-flash-lite" };
-        private static readonly string[] FallbackChain = { "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-26b", "gemini-4-hydrogen" };
+        private static readonly string[] FastPool =
+        {
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite"
+        };
 
-        private static readonly Dictionary<string, List<long>> ModelCallTimestamps = new();
+        private static readonly string[] EscalationPool =
+        {
+            "gemini-3.6-flash",
+            "gemma-4-31b-it",
+            "gemini-4-hydrogen"
+        };
+
+        private static readonly string[] FallbackChain =
+        {
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-3.6-flash",
+            "gemma-4-26b-a4b-it",
+            "gemma-4-31b-it",
+            "gemini-4-hydrogen"
+        };
+
+        private static readonly Dictionary<string, List<long>> ModelCallTimestamps = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, long> ModelCooldownUntilMs = new(StringComparer.OrdinalIgnoreCase);
         private static int _fastPoolCursor;
 
         private const long SessionTtlMs = 45L * 60L * 1000L;
@@ -82,7 +105,16 @@ namespace AuraWindows.Core
         }
 
         // --- Config ---
-        public static AuraConfig LoadConfig() => ReadJson(ConfigPath, () => new AuraConfig());
+        public static AuraConfig LoadConfig()
+        {
+            var cfg = ReadJson(ConfigPath, () => new AuraConfig());
+            if (string.Equals(cfg.Model, "gemma-4-26b", StringComparison.OrdinalIgnoreCase))
+            {
+                cfg.Model = "gemma-4-26b-a4b-it";
+                SaveConfig(cfg);
+            }
+            return cfg;
+        }
         public static void SaveConfig(AuraConfig cfg) => WriteJson(ConfigPath, cfg);
 
         // --- Device Profile ---
@@ -135,17 +167,62 @@ namespace AuraWindows.Core
             }
         }
 
+        public static void MarkModelCooldown(string model, int seconds)
+        {
+            lock (SyncLock)
+            {
+                long until = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + (seconds * 1000L);
+                if (!ModelCooldownUntilMs.TryGetValue(model, out long existing) || until > existing)
+                {
+                    ModelCooldownUntilMs[model] = until;
+                }
+            }
+        }
+
+        public static void ClearModelCooldown(string model)
+        {
+            lock (SyncLock)
+            {
+                ModelCooldownUntilMs.Remove(model);
+            }
+        }
+
+        public static long GetCooldownRemainingMs(string model)
+        {
+            lock (SyncLock)
+            {
+                if (!ModelCooldownUntilMs.TryGetValue(model, out long until)) return 0;
+                long rem = until - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                if (rem <= 0)
+                {
+                    ModelCooldownUntilMs.Remove(model);
+                    return 0;
+                }
+                return rem;
+            }
+        }
+
+        public static bool IsModelCoolingDown(string model) => GetCooldownRemainingMs(model) > 0;
+
         public static string SelectModelForPhase(AuraConfig cfg, string phase)
         {
             var q = GetQuotaState();
             bool UnderLimit(string m) => !ModelDailyLimits.TryGetValue(m, out int lim) || (q.Counts.TryGetValue(m, out int used) ? used : 0) < lim;
+            bool IsHealthy(string m, int maxRpm = 12) => UnderLimit(m) && !IsModelCoolingDown(m) && GetRecentRpm(m) < maxRpm;
 
             if (cfg.AutoRouting)
             {
-                if (phase == "escalate" && UnderLimit("gemini-4-hydrogen") && GetRecentRpm("gemini-4-hydrogen") < 4)
-                    return "gemini-4-hydrogen";
+                if (phase == "escalate")
+                {
+                    foreach (string esc in EscalationPool)
+                    {
+                        int rpmCap = esc.StartsWith("gemini-4", StringComparison.OrdinalIgnoreCase) ? 4 : 10;
+                        if (IsHealthy(esc, rpmCap)) return esc;
+                    }
+                }
 
-                var candidates = FastPool.Where(m => UnderLimit(m) && GetRecentRpm(m) < 12).ToList();
+                // Prefer healthy models in FastPool first (models on cooldown are skipped automatically!)
+                var candidates = FastPool.Where(m => IsHealthy(m, 12)).ToList();
                 if (candidates.Count > 0)
                 {
                     candidates.Sort((a, b) => GetRecentRpm(a).CompareTo(GetRecentRpm(b)));
@@ -161,22 +238,60 @@ namespace AuraWindows.Core
             else
             {
                 string manual = string.IsNullOrWhiteSpace(cfg.Model) ? "gemini-3.5-flash-lite" : cfg.Model;
-                if (UnderLimit(manual)) return manual;
+                if (IsHealthy(manual, 14)) return manual;
             }
 
+            // Next try any healthy model across the full fallback chain
             foreach (string fb in FallbackChain)
             {
-                if (UnderLimit(fb)) return fb;
+                if (IsHealthy(fb, 14)) return fb;
             }
-            return "gemini-3.5-flash-lite";
+
+            // If all models are currently cooling down, pick the one whose cooldown expires soonest
+            var soonest = FallbackChain
+                .Where(UnderLimit)
+                .OrderBy(GetCooldownRemainingMs)
+                .FirstOrDefault();
+
+            return soonest ?? "gemini-3.1-flash-lite";
         }
 
-        public static string? GetNextFallbackModel(string currentModel)
+        public static (string? Model, bool IsHealthy) GetNextFallbackModel(string currentModel, HashSet<string>? triedThisCall = null)
         {
-            int idx = Array.IndexOf(FallbackChain, currentModel);
-            if (idx >= 0 && idx < FallbackChain.Length - 1)
-                return FallbackChain[idx + 1];
-            return currentModel == "gemini-3.5-flash-lite" ? "gemini-3.1-flash-lite" : null;
+            var q = GetQuotaState();
+            bool UnderLimit(string m) => !ModelDailyLimits.TryGetValue(m, out int lim) || (q.Counts.TryGetValue(m, out int used) ? used : 0) < lim;
+            bool NotTried(string m) => !string.Equals(m, currentModel, StringComparison.OrdinalIgnoreCase) && (triedThisCall == null || !triedThisCall.Contains(m));
+
+            int startIdx = Array.IndexOf(FallbackChain, currentModel);
+            var ordered = new List<string>(FallbackChain.Length);
+            for (int offset = 1; offset <= FallbackChain.Length; offset++)
+            {
+                int idx = startIdx >= 0 ? (startIdx + offset) % FallbackChain.Length : (offset - 1) % FallbackChain.Length;
+                ordered.Add(FallbackChain[idx]);
+            }
+
+            // 1. First pick: untried + healthy (not cooling down, under limit) -> 0ms instant failover!
+            foreach (string m in ordered)
+            {
+                if (NotTried(m) && UnderLimit(m) && !IsModelCoolingDown(m))
+                    return (m, true);
+            }
+
+            // 2. Second pick: any healthy model even if tried earlier in this call
+            foreach (string m in ordered)
+            {
+                if (!string.Equals(m, currentModel, StringComparison.OrdinalIgnoreCase) && UnderLimit(m) && !IsModelCoolingDown(m))
+                    return (m, true);
+            }
+
+            // 3. Third pick: all models are cooling down -> choose the one with shortest remaining cooldown
+            string? soonest = ordered
+                .Where(m => NotTried(m) && UnderLimit(m))
+                .OrderBy(GetCooldownRemainingMs)
+                .FirstOrDefault()
+                ?? ordered.Where(UnderLimit).OrderBy(GetCooldownRemainingMs).FirstOrDefault();
+
+            return (soonest, false);
         }
 
         // --- Session Memory ---

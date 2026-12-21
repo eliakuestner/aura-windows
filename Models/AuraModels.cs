@@ -14,6 +14,7 @@ namespace AuraWindows.Models
         public bool TtsEnabled { get; set; } = false;
         public bool SafetyGuard { get; set; } = true;
         public bool AutoShowBubble { get; set; } = true;
+        public bool ScreenEffectsEnabled { get; set; } = true;
         public int MaxRounds { get; set; } = 15;
         public double BubbleXRatio { get; set; } = 0.5;
         public string UserKnowledge { get; set; } = "";
@@ -30,6 +31,7 @@ namespace AuraWindows.Models
         public long TimestampMs { get; set; }
         public string Goal { get; set; } = "";
         public string Summary { get; set; } = "";
+        public string UsedModel { get; set; } = "";
         public string AppName { get; set; } = "";
         public List<string> Entities { get; set; } = new();
     }
@@ -41,6 +43,7 @@ namespace AuraWindows.Models
         public string StartedAt { get; set; } = "";
         public string Status { get; set; } = "Läuft…";
         public string Summary { get; set; } = "";
+        public string UsedModel { get; set; } = "";
         public List<string> Entries { get; set; } = new();
     }
 
@@ -123,6 +126,7 @@ namespace AuraWindows.Models
         public bool Done { get; set; }
         public bool Fail { get; set; }
         public string Summary { get; set; } = "";
+        public string UsedModel { get; set; } = "";
     }
 
     public sealed class ToolExecutionResult
