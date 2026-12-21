@@ -33,11 +33,22 @@ namespace AuraWindows.Core
 
         private readonly UiaScanner _scanner;
         private readonly IAgentUiCallback _ui;
+        private readonly object _pauseLock = new();
 
         private CancellationTokenSource? _cts;
+        private TaskCompletionSource<bool>? _pauseGate;
+        private readonly Queue<string> _pendingInterjections = new();
         private PreviousRunContext? _lastRunContext;
 
+        private int _currentRound;
+        private int _currentMaxRounds = 15;
+        private string _currentThought = "";
+
         public bool IsRunning => _cts != null && !_cts.IsCancellationRequested;
+        public bool IsPaused
+        {
+            get { lock (_pauseLock) return _pauseGate != null; }
+        }
 
         public AgentEngine(UiaScanner scanner, IAgentUiCallback ui)
         {
@@ -47,6 +58,87 @@ namespace AuraWindows.Core
 
         public void Start(string goal) => LaunchGoal(goal, followUp: false);
         public void StartFollowUp(string goal) => LaunchGoal(goal, followUp: true);
+
+        public void Pause()
+        {
+            if (!IsRunning) return;
+            lock (_pauseLock)
+            {
+                if (_pauseGate != null) return;
+                _pauseGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            AuraStorage.DebugLog("PAUSE", "Vom Nutzer pausiert – warte auf Zwischenruf oder Weiter.");
+            _ui.OnHudUpdate(true, _currentRound, _currentMaxRounds, "Pausiert – Zwischenruf eingeben oder fortsetzen", "user_paused");
+        }
+
+        public void Resume()
+        {
+            TaskCompletionSource<bool>? gate;
+            lock (_pauseLock)
+            {
+                gate = _pauseGate;
+                _pauseGate = null;
+            }
+            if (gate != null)
+            {
+                AuraStorage.DebugLog("RESUME", "Fortgesetzt ohne Zwischenruf.");
+                _ui.OnHudUpdate(true, _currentRound, _currentMaxRounds,
+                    string.IsNullOrWhiteSpace(_currentThought) ? "Setze Auftrag fort…" : _currentThought, "thinking");
+                gate.TrySetResult(false);
+            }
+        }
+
+        public void InjectInterjectionAndResume(string interjection)
+        {
+            string clean = (interjection ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(clean))
+            {
+                Resume();
+                return;
+            }
+
+            TaskCompletionSource<bool>? gate;
+            lock (_pauseLock)
+            {
+                _pendingInterjections.Enqueue(clean);
+                gate = _pauseGate;
+                _pauseGate = null;
+            }
+
+            AuraStorage.DebugLog("ZWISCHENRUF", clean);
+            _ui.OnHudUpdate(true, _currentRound, _currentMaxRounds, $"Zwischenruf übernommen: „{clean}“", "thinking");
+            gate?.TrySetResult(true);
+        }
+
+        private async Task<bool> WaitIfPausedOrDrainInterjectionsAsync(List<string> history, CancellationToken ct)
+        {
+            TaskCompletionSource<bool>? gate;
+            lock (_pauseLock) gate = _pauseGate;
+
+            if (gate != null)
+            {
+                _ui.OnHudUpdate(true, _currentRound, _currentMaxRounds, "Pausiert – Zwischenruf eingeben oder fortsetzen", "user_paused");
+                await gate.Task.WaitAsync(ct);
+                // Re-focus last external window when resuming
+                if (_scanner.LastExternalHwnd != IntPtr.Zero && NativeMethods.IsWindow(_scanner.LastExternalHwnd))
+                {
+                    NativeMethods.SetForegroundWindow(_scanner.LastExternalHwnd);
+                    await Task.Delay(160, ct);
+                }
+            }
+
+            bool hadInterjection = false;
+            lock (_pauseLock)
+            {
+                while (_pendingInterjections.Count > 0)
+                {
+                    string msg = _pendingInterjections.Dequeue();
+                    history.Add($"WICHTIGER ZWISCHENRUF DES NUTZERS (SOFORT BEACHTEN & PLAN ANPASSEN): \"{msg}\"");
+                    hadInterjection = true;
+                }
+            }
+            return hadInterjection;
+        }
 
         private void LaunchGoal(string goal, bool followUp)
         {
@@ -58,6 +150,12 @@ namespace AuraWindows.Core
                 return;
             }
 
+            lock (_pauseLock)
+            {
+                _pauseGate = null;
+                _pendingInterjections.Clear();
+            }
+
             var prev = followUp ? _lastRunContext : null;
             _cts = new CancellationTokenSource();
             var token = _cts.Token;
@@ -66,6 +164,12 @@ namespace AuraWindows.Core
 
         public void Stop(bool silent = false)
         {
+            lock (_pauseLock)
+            {
+                _pauseGate?.TrySetCanceled();
+                _pauseGate = null;
+                _pendingInterjections.Clear();
+            }
             try { _cts?.Cancel(); } catch { }
             _cts = null;
             if (!silent)
@@ -93,6 +197,7 @@ namespace AuraWindows.Core
             }
 
             int maxRounds = Math.Clamp(cfg.MaxRounds, 4, 30);
+            _currentMaxRounds = maxRounds;
             int round = 0;
             int completionGuardRejects = 0;
             bool lastActionWasUnsentType = false;
@@ -106,7 +211,6 @@ namespace AuraWindows.Core
 
             try
             {
-                // Restore focus to last external window before scanning
                 if (_scanner.LastExternalHwnd != IntPtr.Zero && NativeMethods.IsWindow(_scanner.LastExternalHwnd))
                 {
                     NativeMethods.SetForegroundWindow(_scanner.LastExternalHwnd);
@@ -115,7 +219,15 @@ namespace AuraWindows.Core
 
                 while (!ct.IsCancellationRequested)
                 {
+                    if (await WaitIfPausedOrDrainInterjectionsAsync(history, ct))
+                    {
+                        forceVisionNext = true;
+                        stuckStreak = 0;
+                    }
+
                     round++;
+                    _currentRound = round;
+                    _currentMaxRounds = maxRounds;
 
                     if (stuckStreak >= 3 || round > maxRounds)
                     {
@@ -135,12 +247,14 @@ namespace AuraWindows.Core
                             return;
                         }
                         if (round > maxRounds) maxRounds += 10;
+                        _currentMaxRounds = maxRounds;
                         stuckStreak = 0;
                         escalateNext = true;
                         forceVisionNext = true;
                     }
 
                     string displayMsg = string.IsNullOrWhiteSpace(lastThought) ? "Ich schaue mir deine Anfrage an…" : lastThought;
+                    _currentThought = displayMsg;
                     _ui.OnHudUpdate(true, round, maxRounds, displayMsg, "thinking");
 
                     bool shouldCaptureVision = cfg.VisionEnabled && (round == 1 || forceVisionNext || escalateNext);
@@ -161,13 +275,23 @@ namespace AuraWindows.Core
                         status =>
                         {
                             AuraStorage.DebugLog("API", status);
-                            _ui.OnHudUpdate(true, round, maxRounds, status, "thinking");
+                            if (!IsPaused)
+                                _ui.OnHudUpdate(true, round, maxRounds, status, "thinking");
                         },
                         ct);
+
+                    // If user paused while Gemini was thinking, wait here before executing any action!
+                    if (await WaitIfPausedOrDrainInterjectionsAsync(history, ct))
+                    {
+                        forceVisionNext = true;
+                        stuckStreak = 0;
+                        continue; // Re-plan immediately with the user's Zwischenruf!
+                    }
 
                     if (plan.Count == 0 && response.Plan.Count > 0) plan.AddRange(response.Plan.Take(6));
                     if (!string.IsNullOrWhiteSpace(response.SaveNote)) notes.Add(response.SaveNote.Trim());
                     if (!string.IsNullOrWhiteSpace(response.Thought)) lastThought = response.Thought.Trim();
+                    _currentThought = lastThought;
 
                     AuraStorage.DebugLog("AI", $"[{response.UsedModel}] Gedanke: \"{lastThought}\" | done={response.Done} | fail={response.Fail} | Aktionen={response.Actions.Count}");
                     _ui.OnHudUpdate(true, round, maxRounds, lastThought, "acting");
@@ -184,7 +308,6 @@ namespace AuraWindows.Core
 
                     var actions = response.Actions.Take(6).ToList();
 
-                    // CRITICAL: Always execute returned actions FIRST even if Gemini simultaneously returned done:true!
                     if (actions.Count > 0)
                     {
                         string sig = string.Join("|", actions.Select(a => $"{a.Action}:{a.Id}:{a.Text}:{a.Query}:{a.Path}:{a.Target}:{a.Command}:{a.X}:{a.Y}"));
@@ -206,12 +329,19 @@ namespace AuraWindows.Core
 
                         bool anyProgress = false;
                         bool anyToolNeedsFollowUp = false;
+                        bool interruptedByZwischenruf = false;
 
                         foreach (var act in actions)
                         {
                             ct.ThrowIfCancellationRequested();
+                            if (await WaitIfPausedOrDrainInterjectionsAsync(history, ct))
+                            {
+                                forceVisionNext = true;
+                                stuckStreak = 0;
+                                interruptedByZwischenruf = true;
+                                break;
+                            }
 
-                            // --- STAGE 1: NATIVE WINDOWS TOOL CATALOG ---
                             ToolExecutionResult? toolRes = null;
                             switch (act.Action)
                             {
@@ -289,7 +419,6 @@ namespace AuraWindows.Core
                                 continue;
                             }
 
-                            // --- STAGE 2 & 3: UI AUTOMATION + WIN32 INPUT ---
                             switch (act.Action)
                             {
                                 case "click":
@@ -403,6 +532,8 @@ namespace AuraWindows.Core
                             await Task.Delay(260, ct);
                         }
 
+                        if (interruptedByZwischenruf) continue;
+
                         if (anyProgress) stuckStreak = 0;
                         else { stuckStreak++; forceVisionNext = true; }
 
@@ -422,7 +553,6 @@ namespace AuraWindows.Core
                         continue;
                     }
 
-                    // Handle done=true when actions is empty
                     if (response.Done)
                     {
                         bool isDirectAnswer = (round == 1 && prevCtx == null && history.Count == 0);

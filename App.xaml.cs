@@ -28,7 +28,7 @@ namespace AuraWindows
             _singleInstanceMutex = new Mutex(true, "AURA_Windows11_Agent_SingleInstance", out createdNew);
             if (!createdNew)
             {
-                MessageBox.Show("AURA läuft bereits im Hintergrund (siehe System-Tray unten rechts oder Alt+A).", "AURA", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show("AURA läuft bereits im Hintergrund (Alt+A zum Öffnen oder siehe System-Tray unten rechts).", "AURA", MessageBoxButton.OK, MessageBoxImage.Information);
                 Shutdown();
                 return;
             }
@@ -37,6 +37,7 @@ namespace AuraWindows
             _effectsWindow = new EffectsWindow();
             _effectsWindow.Show();
             _effectsWindow.Visibility = Visibility.Hidden;
+
             _overlay = new OverlayWindow(_scanner);
             _engine = new AgentEngine(_scanner, _overlay);
             _overlay.AttachEngine(_engine, OpenSettingsWindow, _effectsWindow);
@@ -44,10 +45,8 @@ namespace AuraWindows
 
             InitTrayIcon();
 
-            // Background device scan on first startup
             Task.Run(() => DeviceScanner.GetOrScanProfile());
 
-            // Open settings on first start if API key is missing
             var cfg = AuraStorage.LoadConfig();
             if (string.IsNullOrWhiteSpace(cfg.ApiKey))
             {
@@ -66,11 +65,19 @@ namespace AuraWindows
             catch { }
 
             var menu = new Forms.ContextMenuStrip();
-            menu.Items.Add("Prompt öffnen (Alt+A)", null, (_, _) => Dispatcher.Invoke(() => _overlay?.TogglePromptPill(true)));
-            menu.Items.Add("Einstellungen & Debug-Konsole", null, (_, _) => Dispatcher.Invoke(OpenSettingsWindow));
+            menu.Items.Add("AURA öffnen (Alt+A)", null, (_, _) => Dispatcher.Invoke(() => _overlay?.TogglePromptPill(true)));
+            menu.Items.Add("Pausieren / Zwischenruf", null, (_, _) => Dispatcher.Invoke(() =>
+            {
+                if (_engine?.IsRunning == true)
+                {
+                    if (_engine.IsPaused) _engine.Resume();
+                    else _engine.Pause();
+                }
+            }));
             menu.Items.Add("Agent stoppen (Strg+Alt+S)", null, (_, _) => Dispatcher.Invoke(() => _engine?.Stop()));
             menu.Items.Add(new Forms.ToolStripSeparator());
-            menu.Items.Add("Bubble ein-/ausblenden", null, (_, _) => Dispatcher.Invoke(() => _overlay?.ToggleBubbleVisibility()));
+            menu.Items.Add("Einstellungen & Debug-Konsole", null, (_, _) => Dispatcher.Invoke(OpenSettingsWindow));
+            menu.Items.Add("Orb dauerhaft ein-/ausblenden", null, (_, _) => Dispatcher.Invoke(() => _overlay?.ToggleAlwaysShowOrb()));
             menu.Items.Add("Beenden", null, (_, _) => Dispatcher.Invoke(ExitApp));
 
             _trayIcon = new Forms.NotifyIcon

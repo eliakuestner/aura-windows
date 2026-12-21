@@ -3,11 +3,129 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ShutdownMode="OnExplicitShutdown">
   <Application.Resources>
-    <SolidColorBrush x:Key="BgDark" Color="#111113" />
-    <SolidColorBrush x:Key="CardDark" Color="#18181B" />
-    <SolidColorBrush x:Key="BorderDark" Color="#27272A" />
+    <SolidColorBrush x:Key="BgDark" Color="#0E0E11" />
+    <SolidColorBrush x:Key="CardDark" Color="#17171B" />
+    <SolidColorBrush x:Key="InputDark" Color="#1D1D22" />
+    <SolidColorBrush x:Key="BorderDark" Color="#2A2A32" />
     <SolidColorBrush x:Key="TextPrimary" Color="#FAFAFA" />
     <SolidColorBrush x:Key="TextMuted" Color="#A1A1AA" />
     <SolidColorBrush x:Key="AccentSky" Color="#7DD3FC" />
+
+    <!-- Sleek Dark CheckBox -->
+    <Style x:Key="AuraCheckBox" TargetType="CheckBox">
+      <Setter Property="Foreground" Value="#E4E4E7" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Grid Background="Transparent">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <ContentPresenter Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0" />
+              <Border x:Name="Track" Grid.Column="1" Width="36" Height="20" CornerRadius="10" Background="#32323A" VerticalAlignment="Center">
+                <Ellipse x:Name="Knob" Width="14" Height="14" Fill="#D4D4D8" HorizontalAlignment="Left" Margin="3,0,0,0" />
+              </Border>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Track" Property="Background" Value="#7DD3FC" />
+                <Setter TargetName="Knob" Property="Fill" Value="#09090B" />
+                <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right" />
+                <Setter TargetName="Knob" Property="Margin" Value="0,0,3,0" />
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Track" Property="Opacity" Value="0.92" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Sleek Dark ComboBox -->
+    <Style x:Key="AuraComboBox" TargetType="ComboBox">
+      <Setter Property="Foreground" Value="#FAFAFA" />
+      <Setter Property="Background" Value="#1D1D22" />
+      <Setter Property="BorderBrush" Value="#2A2A32" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBox">
+            <Grid>
+              <ToggleButton x:Name="ToggleBtn"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            Focusable="False"
+                            IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                            ClickMode="Press">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9">
+                      <Grid>
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*" />
+                          <ColumnDefinition Width="28" />
+                        </Grid.ColumnDefinitions>
+                        <Path Grid.Column="1" Data="M 0 0 L 4 4 L 8 0" Stroke="#A1A1AA" StrokeThickness="1.6" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True">
+                        <Setter TargetName="Bd" Property="BorderBrush" Value="#52525E" />
+                      </Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <ContentPresenter Margin="11,0,30,0" VerticalAlignment="Center" HorizontalAlignment="Left" IsHitTestVisible="False"
+                                Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" />
+              <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+                <Border MinWidth="{TemplateBinding ActualWidth}" MaxHeight="240" Margin="0,4,0,0" Background="#1A1A20" BorderBrush="#34343F" BorderThickness="1" CornerRadius="10" Padding="4">
+                  <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel IsItemsHost="True" />
+                  </ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Setter Property="ItemContainerStyle">
+        <Setter.Value>
+          <Style TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="#E4E4E7" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="ComboBoxItem">
+                  <Border x:Name="ItemBd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                    <ContentPresenter />
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsHighlighted" Value="True">
+                      <Setter TargetName="ItemBd" Property="Background" Value="#2A2A35" />
+                      <Setter Property="Foreground" Value="#FFFFFF" />
+                    </Trigger>
+                    <Trigger Property="IsSelected" Value="True">
+                      <Setter TargetName="ItemBd" Property="Background" Value="#253847" />
+                      <Setter Property="Foreground" Value="#7DD3FC" />
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </Application.Resources>
 </Application>

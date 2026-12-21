@@ -8,12 +8,12 @@ namespace AuraWindows.Models
     public sealed class AuraConfig
     {
         public string ApiKey { get; set; } = "";
-        public string Model { get; set; } = "gemini-3.5-flash-lite";
+        public string Model { get; set; } = "gemini-3.1-flash-lite";
         public bool AutoRouting { get; set; } = true;
         public bool VisionEnabled { get; set; } = true;
         public bool TtsEnabled { get; set; } = false;
         public bool SafetyGuard { get; set; } = true;
-        public bool AutoShowBubble { get; set; } = true;
+        public bool AlwaysShowOrb { get; set; } = false;
         public bool ScreenEffectsEnabled { get; set; } = true;
         public int MaxRounds { get; set; } = 15;
         public double BubbleXRatio { get; set; } = 0.5;

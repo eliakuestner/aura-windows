@@ -29,34 +29,35 @@ namespace AuraWindows.Core
 
         public static readonly Dictionary<string, int> ModelDailyLimits = new()
         {
-            ["gemini-3.5-flash-lite"] = 500,
             ["gemini-3.1-flash-lite"] = 500,
-            ["gemini-3.6-flash"] = 250,
+            ["gemini-3.8-flash"] = 250,
             ["gemma-4-26b-a4b-it"] = 14400,
             ["gemma-4-31b-it"] = 14400,
+            ["gemini-3.5-flash-lite"] = 500,
             ["gemini-4-hydrogen"] = 20
         };
 
+        // Ordered by observed Free-Tier reliability: 3.1-flash-lite is #1, 3.8-flash is #2
         private static readonly string[] FastPool =
         {
-            "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite"
+            "gemini-3.1-flash-lite",
+            "gemini-3.8-flash"
         };
 
         private static readonly string[] EscalationPool =
         {
-            "gemini-3.6-flash",
+            "gemini-3.8-flash",
             "gemma-4-31b-it",
             "gemini-4-hydrogen"
         };
 
         private static readonly string[] FallbackChain =
         {
-            "gemini-3.5-flash-lite",
             "gemini-3.1-flash-lite",
-            "gemini-3.6-flash",
+            "gemini-3.8-flash",
             "gemma-4-26b-a4b-it",
             "gemma-4-31b-it",
+            "gemini-3.5-flash-lite",
             "gemini-4-hydrogen"
         };
 
@@ -108,11 +109,18 @@ namespace AuraWindows.Core
         public static AuraConfig LoadConfig()
         {
             var cfg = ReadJson(ConfigPath, () => new AuraConfig());
+            bool changed = false;
             if (string.Equals(cfg.Model, "gemma-4-26b", StringComparison.OrdinalIgnoreCase))
             {
                 cfg.Model = "gemma-4-26b-a4b-it";
-                SaveConfig(cfg);
+                changed = true;
             }
+            else if (string.Equals(cfg.Model, "gemini-3.6-flash", StringComparison.OrdinalIgnoreCase))
+            {
+                cfg.Model = "gemini-3.8-flash";
+                changed = true;
+            }
+            if (changed) SaveConfig(cfg);
             return cfg;
         }
         public static void SaveConfig(AuraConfig cfg) => WriteJson(ConfigPath, cfg);
@@ -221,7 +229,8 @@ namespace AuraWindows.Core
                     }
                 }
 
-                // Prefer healthy models in FastPool first (models on cooldown are skipped automatically!)
+                // Strongly prefer gemini-3.1-flash-lite (#1) while healthy and under RPM 10, then 3.8-flash (#2)
+                if (IsHealthy("gemini-3.1-flash-lite", 10)) return "gemini-3.1-flash-lite";
                 var candidates = FastPool.Where(m => IsHealthy(m, 12)).ToList();
                 if (candidates.Count > 0)
                 {
@@ -237,7 +246,7 @@ namespace AuraWindows.Core
             }
             else
             {
-                string manual = string.IsNullOrWhiteSpace(cfg.Model) ? "gemini-3.5-flash-lite" : cfg.Model;
+                string manual = string.IsNullOrWhiteSpace(cfg.Model) ? "gemini-3.1-flash-lite" : cfg.Model;
                 if (IsHealthy(manual, 14)) return manual;
             }
 

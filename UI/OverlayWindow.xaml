@@ -9,18 +9,18 @@
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
-        Width="520"
-        Height="560"
+        Width="540"
+        Height="610"
         Loaded="Window_Loaded"
         Closed="Window_Closed">
 
   <Grid x:Name="RootGrid" Background="Transparent" VerticalAlignment="Top">
-    <StackPanel x:Name="StagePanel" HorizontalAlignment="Center" Margin="0,12,0,0">
+    <StackPanel x:Name="StagePanel" HorizontalAlignment="Center" Margin="0,0,0,0">
 
-      <!-- FLOATING VOLUMETRIC AMORPHOUS LIQUID ORB (Matches Browser Extension) -->
+      <!-- TOP-EDGE ORGANIC WAVE LIQUID ORB (No red StopBadge!) -->
       <Grid x:Name="OrbContainer"
-            Width="104" Height="104"
-            Margin="0,-10,0,-8"
+            Width="220" Height="112"
+            Margin="0,0,0,-10"
             HorizontalAlignment="Center"
             Background="Transparent"
             ClipToBounds="False"
@@ -29,335 +29,438 @@
             MouseMove="Orb_MouseMove"
             MouseLeftButtonUp="Orb_MouseLeftButtonUp"
             MouseRightButtonUp="Orb_MouseRightButtonUp"
-            ToolTip="AURA (Alt+A) · Ziehen zum Verschieben · Rechtsklick: Einstellungen">
+            ToolTip="AURA (Alt+A) · Ziehen zum Verschieben · Im Betrieb klicken: Pausieren/Zwischenruf · Rechtsklick: Einstellungen">
 
-        <!-- Invisible hit target so mouse clicks/drags work smoothly over the amorphous blob -->
-        <Ellipse Width="70" Height="70" Fill="#01000000" />
+        <!-- Invisible centered hit area over the floating orb -->
+        <Ellipse Width="74" Height="74" Fill="#01000000" Margin="0,16,0,0" />
 
-        <!-- 4-Layer Morphing Liquid Orb Control -->
-        <local:LiquidOrbControl x:Name="LiquidOrb" HorizontalAlignment="Center" VerticalAlignment="Center" />
-
-        <!-- Subtle Stop Indicator Overlay when running -->
-        <Border x:Name="StopBadge"
-                Visibility="Collapsed"
-                Width="20" Height="20"
-                CornerRadius="10"
-                Background="#E6EF4444"
-                HorizontalAlignment="Right"
-                VerticalAlignment="Bottom"
-                Margin="0,0,18,18">
-          <TextBlock Text="■" Foreground="White" FontSize="9" HorizontalAlignment="Center" VerticalAlignment="Center" />
-        </Border>
+        <!-- 5-Layer Liquid Orb + Top-Edge Meniscus Wave Control -->
+        <local:LiquidOrbControl x:Name="LiquidOrb" HorizontalAlignment="Center" VerticalAlignment="Top" />
       </Grid>
 
-      <!-- PROMPT PILL -->
-      <Border x:Name="PromptBorder"
-              Visibility="Collapsed"
-              Width="460"
-              Margin="0,10,0,0"
-              Padding="16,6,6,6"
-              CornerRadius="24"
-              Background="#EB18181B"
-              BorderBrush="#2AFFFFFF"
-              BorderThickness="1">
-        <Border.Effect>
-          <DropShadowEffect Color="Black" BlurRadius="28" ShadowDepth="8" Opacity="0.45" />
-        </Border.Effect>
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
-          <TextBox x:Name="PromptInput"
-                   Grid.Column="0"
-                   Background="Transparent"
-                   BorderThickness="0"
-                   Foreground="#FAFAFA"
-                   CaretBrush="#7DD3FC"
-                   FontSize="13.5"
-                   VerticalContentAlignment="Center"
-                   Padding="0,6"
-                   KeyDown="PromptInput_KeyDown" />
-          <TextBlock x:Name="PromptPlaceholder"
-                     Grid.Column="0"
-                     Text="Was soll AURA auf deinem PC erledigen?"
-                     Foreground="#A1A1AA"
-                     FontSize="13.5"
-                     VerticalAlignment="Center"
-                     IsHitTestVisible="False" />
-          <Button x:Name="BtnVoice"
-                  Grid.Column="1"
-                  Width="32" Height="32"
-                  Margin="6,0,6,0"
-                  Background="#1AFFFFFF"
-                  Foreground="#E4E4E7"
-                  BorderThickness="0"
-                  Content="🎙"
-                  FontSize="13"
-                  Cursor="Hand"
-                  ToolTip="Windows 11 Spracheingabe (Win+H)"
-                  Click="BtnVoice_Click">
-            <Button.Resources>
-              <Style TargetType="Border"><Setter Property="CornerRadius" Value="16" /></Style>
-            </Button.Resources>
-          </Button>
-          <Button x:Name="BtnSend"
-                  Grid.Column="2"
-                  Width="34" Height="34"
-                  Background="#FAFAFA"
-                  Foreground="#18181B"
-                  BorderThickness="0"
-                  Content="➤"
-                  FontSize="14"
-                  FontWeight="Bold"
-                  Cursor="Hand"
-                  ToolTip="Starten (Enter)"
-                  Click="BtnSend_Click">
-            <Button.Resources>
-              <Style TargetType="Border"><Setter Property="CornerRadius" Value="17" /></Style>
-            </Button.Resources>
-          </Button>
-        </Grid>
-      </Border>
+      <!-- ANIMATED CONTENT SURFACE CONTAINER (smooth slide/fade synchronized with wave reveal) -->
+      <StackPanel x:Name="SurfaceStack" HorizontalAlignment="Center">
+        <StackPanel.RenderTransform>
+          <TranslateTransform x:Name="SurfaceSlide" Y="0" />
+        </StackPanel.RenderTransform>
 
-      <!-- LIVE THOUGHT PILL (RUNNING) -->
-      <Border x:Name="ThoughtBorder"
-              Visibility="Collapsed"
-              MaxWidth="450"
-              Margin="0,10,0,0"
-              Padding="14,10,12,10"
-              CornerRadius="18"
-              Background="#E8141418"
-              BorderBrush="#24FFFFFF"
-              BorderThickness="1">
-        <Border.Effect>
-          <DropShadowEffect Color="Black" BlurRadius="24" ShadowDepth="6" Opacity="0.42" />
-        </Border.Effect>
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
-          <TextBlock x:Name="ThoughtStep"
+        <!-- PROMPT PILL -->
+        <Border x:Name="PromptBorder"
+                Visibility="Collapsed"
+                Width="472"
+                Margin="0,6,0,0"
+                Padding="18,6,6,6"
+                CornerRadius="25"
+                Background="#EE16161B"
+                BorderBrush="#2EFFFFFF"
+                BorderThickness="1">
+          <Border.Effect>
+            <DropShadowEffect Color="Black" BlurRadius="32" ShadowDepth="8" Opacity="0.48" />
+          </Border.Effect>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="PromptInput"
                      Grid.Column="0"
-                     Text="1/15"
-                     Foreground="#7DD3FC"
-                     FontSize="11.5"
-                     FontWeight="SemiBold"
-                     Margin="0,2,10,0"
-                     VerticalAlignment="Top" />
-          <TextBlock x:Name="ThoughtText"
-                     Grid.Column="1"
-                     Text="Ich schaue mir deine Anfrage an…"
-                     Foreground="#F4F4F5"
-                     FontSize="12.8"
-                     TextWrapping="Wrap"
-                     VerticalAlignment="Center" />
-          <Button Grid.Column="2"
-                  Width="24" Height="24"
-                  Margin="10,0,0,0"
-                  Background="#33EF4444"
-                  Foreground="#FCA5A5"
-                  BorderThickness="0"
-                  Content="✕"
-                  FontSize="11"
-                  FontWeight="Bold"
-                  Cursor="Hand"
-                  ToolTip="Stoppen (Strg+Alt+S)"
-                  Click="BtnStop_Click">
-            <Button.Resources>
-              <Style TargetType="Border"><Setter Property="CornerRadius" Value="12" /></Style>
-            </Button.Resources>
-          </Button>
-        </Grid>
-      </Border>
-
-      <!-- SAFETY-GUARD / CONTINUE DIALOG PILL -->
-      <Border x:Name="DialogBorder"
-              Visibility="Collapsed"
-              MaxWidth="460"
-              Margin="0,10,0,0"
-              Padding="16,10,10,10"
-              CornerRadius="22"
-              Background="#F2141418"
-              BorderBrush="#557DD3FC"
-              BorderThickness="1">
-        <Border.Effect>
-          <DropShadowEffect Color="Black" BlurRadius="28" ShadowDepth="8" Opacity="0.50" />
-        </Border.Effect>
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-          <TextBlock x:Name="DialogText"
-                     Text="Aktion bestätigen?"
+                     Background="Transparent"
+                     BorderThickness="0"
                      Foreground="#FAFAFA"
-                     FontSize="12.5"
-                     MaxWidth="260"
-                     TextWrapping="Wrap"
-                     VerticalAlignment="Center"
-                     Margin="0,0,12,0" />
-          <Button x:Name="BtnDialogAllow"
-                  Padding="12,6"
-                  Margin="0,0,6,0"
-                  Background="#FAFAFA"
-                  Foreground="#18181B"
-                  BorderThickness="0"
-                  Content="Ausführen"
-                  FontSize="11.5"
-                  FontWeight="SemiBold"
-                  Cursor="Hand"
-                  Click="BtnDialogAllow_Click">
-            <Button.Resources>
-              <Style TargetType="Border"><Setter Property="CornerRadius" Value="14" /></Style>
-            </Button.Resources>
-          </Button>
-          <Button x:Name="BtnDialogDeny"
-                  Padding="12,6"
-                  Background="#24FFFFFF"
-                  Foreground="#E4E4E7"
-                  BorderThickness="0"
-                  Content="Abbrechen"
-                  FontSize="11.5"
-                  FontWeight="SemiBold"
-                  Cursor="Hand"
-                  Click="BtnDialogDeny_Click">
-            <Button.Resources>
-              <Style TargetType="Border"><Setter Property="CornerRadius" Value="14" /></Style>
-            </Button.Resources>
-          </Button>
-        </StackPanel>
-      </Border>
+                     CaretBrush="#7DD3FC"
+                     FontSize="13.5"
+                     VerticalContentAlignment="Center"
+                     Padding="0,7"
+                     KeyDown="PromptInput_KeyDown" />
+            <TextBlock x:Name="PromptPlaceholder"
+                       Grid.Column="0"
+                       Text="Was soll AURA auf deinem PC erledigen?"
+                       Foreground="#A1A1AA"
+                       FontSize="13.5"
+                       VerticalAlignment="Center"
+                       IsHitTestVisible="False" />
+            <Button x:Name="BtnVoice"
+                    Grid.Column="1"
+                    Width="32" Height="32"
+                    Margin="6,0,6,0"
+                    Background="#1AFFFFFF"
+                    Foreground="#E4E4E7"
+                    BorderThickness="0"
+                    Cursor="Hand"
+                    ToolTip="Spracheingabe starten/stoppen"
+                    Click="BtnVoice_Click">
+              <Button.Resources>
+                <Style TargetType="Border"><Setter Property="CornerRadius" Value="16" /></Style>
+              </Button.Resources>
+              <Path Data="M12,2 A3,3 0 0 1 15,5 V11 A3,3 0 0 1 9,11 V5 A3,3 0 0 1 12,2 Z M6,10 A6,6 0 0 0 18,10 M12,16 V20 M9,20 H15"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                    Width="15" Height="15" Stretch="Uniform" />
+            </Button>
+            <Button x:Name="BtnSend"
+                    Grid.Column="2"
+                    Width="34" Height="34"
+                    Background="#FAFAFA"
+                    Foreground="#18181B"
+                    BorderThickness="0"
+                    Content="➤"
+                    FontSize="13.5"
+                    FontWeight="Bold"
+                    Cursor="Hand"
+                    ToolTip="Starten (Enter)"
+                    Click="BtnSend_Click">
+              <Button.Resources>
+                <Style TargetType="Border"><Setter Property="CornerRadius" Value="17" /></Style>
+              </Button.Resources>
+            </Button>
+          </Grid>
+        </Border>
 
-      <!-- TOAST PILL -->
-      <Border x:Name="ToastBorder"
-              Visibility="Collapsed"
-              MaxWidth="460"
-              Margin="0,10,0,0"
-              Padding="16,9"
-              CornerRadius="18"
-              Background="#EB18181B"
-              BorderBrush="#20FFFFFF"
-              BorderThickness="1"
-              Cursor="Hand"
-              MouseLeftButtonUp="ToastBorder_MouseLeftButtonUp">
-        <TextBlock x:Name="ToastText" Text="" Foreground="#FAFAFA" FontSize="12.5" TextWrapping="Wrap" />
-      </Border>
-
-      <!-- RESULT CARD WITH INTEGRATED FOLLOW-UP INPUT -->
-      <Border x:Name="ResultBorder"
-              Visibility="Collapsed"
-              Width="460"
-              MaxHeight="420"
-              Margin="0,10,0,0"
-              Padding="18,14,18,14"
-              CornerRadius="22"
-              Background="#EE141418"
-              BorderBrush="#24FFFFFF"
-              BorderThickness="1">
-        <Border.Effect>
-          <DropShadowEffect Color="Black" BlurRadius="34" ShadowDepth="10" Opacity="0.52" />
-        </Border.Effect>
-        <Grid>
-          <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-          </Grid.RowDefinitions>
-
-          <!-- Card Header -->
-          <Grid Grid.Row="0" Margin="0,0,0,10">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Ellipse Width="9" Height="9" Fill="#7DD3FC" Margin="0,0,8,0" />
-              <TextBlock Text="AURA" Foreground="#E4E4E7" FontSize="12.5" FontWeight="SemiBold" />
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-              <Button x:Name="BtnCopyResult"
+        <!-- LIVE THOUGHT PILL WITH PAUSE + LIVE ZWISCHENRUF + STOP -->
+        <Border x:Name="ThoughtBorder"
+                Visibility="Collapsed"
+                Width="472"
+                Margin="0,6,0,0"
+                Padding="15,11,11,11"
+                CornerRadius="20"
+                Background="#EC141419"
+                BorderBrush="#28FFFFFF"
+                BorderThickness="1">
+          <Border.Effect>
+            <DropShadowEffect Color="Black" BlurRadius="28" ShadowDepth="7" Opacity="0.46" />
+          </Border.Effect>
+          <StackPanel>
+            <!-- Top Row: Step + Live Thought + Pause + Stop -->
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <TextBlock x:Name="ThoughtStep"
+                         Grid.Column="0"
+                         Text="1/15"
+                         Foreground="#7DD3FC"
+                         FontSize="11.5"
+                         FontWeight="SemiBold"
+                         Margin="0,2,10,0"
+                         VerticalAlignment="Top" />
+              <TextBlock x:Name="ThoughtText"
+                         Grid.Column="1"
+                         Text="Ich schaue mir deine Anfrage an…"
+                         Foreground="#F4F4F5"
+                         FontSize="12.8"
+                         TextWrapping="Wrap"
+                         VerticalAlignment="Center" />
+              <Button x:Name="BtnPauseToggle"
+                      Grid.Column="2"
                       Width="26" Height="26"
-                      Margin="0,0,6,0"
-                      Background="#14FFFFFF"
-                      Foreground="#D4D4D8"
+                      Margin="10,0,6,0"
+                      Background="#1EFFFFFF"
+                      Foreground="#E4E4E7"
                       BorderThickness="0"
-                      Content="⧉"
-                      FontSize="12"
+                      Content="⏸"
+                      FontSize="11"
                       Cursor="Hand"
-                      ToolTip="Antwort kopieren"
-                      Click="BtnCopyResult_Click">
+                      ToolTip="Pausieren für Zwischenruf / Fortsetzen"
+                      Click="BtnPauseToggle_Click">
                 <Button.Resources>
                   <Style TargetType="Border"><Setter Property="CornerRadius" Value="13" /></Style>
                 </Button.Resources>
               </Button>
-              <Button Width="26" Height="26"
-                      Background="#14FFFFFF"
-                      Foreground="#D4D4D8"
+              <Button Grid.Column="3"
+                      Width="26" Height="26"
+                      Background="#2EEf4444"
+                      Foreground="#FCA5A5"
                       BorderThickness="0"
                       Content="✕"
                       FontSize="11"
+                      FontWeight="Bold"
                       Cursor="Hand"
-                      ToolTip="Schließen"
-                      Click="BtnCloseResult_Click">
+                      ToolTip="Stoppen (Strg+Alt+S)"
+                      Click="BtnStop_Click">
                 <Button.Resources>
                   <Style TargetType="Border"><Setter Property="CornerRadius" Value="13" /></Style>
                 </Button.Resources>
               </Button>
-            </StackPanel>
-          </Grid>
+            </Grid>
 
-          <!-- Scrollable Result Body -->
-          <ScrollViewer Grid.Row="1" MaxHeight="260" VerticalScrollBarVisibility="Auto" Margin="0,0,0,12">
-            <TextBox x:Name="ResultText"
-                     IsReadOnly="True"
-                     Background="Transparent"
-                     BorderThickness="0"
-                     Foreground="#EDEDEF"
-                     FontSize="13.5"
-                     TextWrapping="Wrap" />
-          </ScrollViewer>
+            <!-- Expandable Zwischenruf Bar (visible when Paused!) -->
+            <Border x:Name="InterjectionBar"
+                    Visibility="Collapsed"
+                    Margin="0,10,0,0"
+                    Padding="12,4,4,4"
+                    CornerRadius="18"
+                    Background="#16FFFFFF"
+                    BorderBrush="#387DD3FC"
+                    BorderThickness="1">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="InterjectionInput"
+                         Grid.Column="0"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Foreground="#FAFAFA"
+                         CaretBrush="#7DD3FC"
+                         FontSize="12.8"
+                         VerticalContentAlignment="Center"
+                         Padding="0,4"
+                         KeyDown="InterjectionInput_KeyDown" />
+                <TextBlock x:Name="InterjectionPlaceholder"
+                           Grid.Column="0"
+                           Text="Zwischenruf eingeben oder sprechen…"
+                           Foreground="#A1A1AA"
+                           FontSize="12.8"
+                           VerticalAlignment="Center"
+                           IsHitTestVisible="False" />
+                <Button x:Name="BtnInterjectVoice"
+                        Grid.Column="1"
+                        Width="28" Height="28"
+                        Margin="4,0,4,0"
+                        Background="#1AFFFFFF"
+                        Foreground="#E4E4E7"
+                        BorderThickness="0"
+                        Cursor="Hand"
+                        ToolTip="Zwischenruf einsprechen"
+                        Click="BtnInterjectVoice_Click">
+                  <Button.Resources>
+                    <Style TargetType="Border"><Setter Property="CornerRadius" Value="14" /></Style>
+                  </Button.Resources>
+                  <Path Data="M12,2 A3,3 0 0 1 15,5 V11 A3,3 0 0 1 9,11 V5 A3,3 0 0 1 12,2 Z M6,10 A6,6 0 0 0 18,10 M12,16 V20 M9,20 H15"
+                        Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                        StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                        Width="13" Height="13" Stretch="Uniform" />
+                </Button>
+                <Button Grid.Column="2"
+                        Width="28" Height="28"
+                        Background="#7DD3FC"
+                        Foreground="#09090B"
+                        BorderThickness="0"
+                        Content="➤"
+                        FontSize="12"
+                        FontWeight="Bold"
+                        Cursor="Hand"
+                        ToolTip="Zwischenruf senden &amp; fortsetzen (Enter)"
+                        Click="BtnInterjectSend_Click">
+                  <Button.Resources>
+                    <Style TargetType="Border"><Setter Property="CornerRadius" Value="14" /></Style>
+                  </Button.Resources>
+                </Button>
+              </Grid>
+            </Border>
+          </StackPanel>
+        </Border>
 
-          <!-- Follow-Up Input Bar -->
-          <Border Grid.Row="2" Padding="12,4,4,4" CornerRadius="18" Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1">
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
-              <TextBox x:Name="FollowUpInput"
-                       Grid.Column="0"
+        <!-- SAFETY-GUARD / CONTINUE DIALOG PILL -->
+        <Border x:Name="DialogBorder"
+                Visibility="Collapsed"
+                MaxWidth="472"
+                Margin="0,6,0,0"
+                Padding="16,10,10,10"
+                CornerRadius="22"
+                Background="#F2141419"
+                BorderBrush="#557DD3FC"
+                BorderThickness="1">
+          <Border.Effect>
+            <DropShadowEffect Color="Black" BlurRadius="28" ShadowDepth="8" Opacity="0.50" />
+          </Border.Effect>
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <TextBlock x:Name="DialogText"
+                       Text="Aktion bestätigen?"
+                       Foreground="#FAFAFA"
+                       FontSize="12.5"
+                       MaxWidth="265"
+                       TextWrapping="Wrap"
+                       VerticalAlignment="Center"
+                       Margin="0,0,12,0" />
+            <Button x:Name="BtnDialogAllow"
+                    Padding="12,6"
+                    Margin="0,0,6,0"
+                    Background="#FAFAFA"
+                    Foreground="#18181B"
+                    BorderThickness="0"
+                    Content="Ausführen"
+                    FontSize="11.5"
+                    FontWeight="SemiBold"
+                    Cursor="Hand"
+                    Click="BtnDialogAllow_Click">
+              <Button.Resources>
+                <Style TargetType="Border"><Setter Property="CornerRadius" Value="14" /></Style>
+              </Button.Resources>
+            </Button>
+            <Button x:Name="BtnDialogDeny"
+                    Padding="12,6"
+                    Background="#24FFFFFF"
+                    Foreground="#E4E4E7"
+                    BorderThickness="0"
+                    Content="Abbrechen"
+                    FontSize="11.5"
+                    FontWeight="SemiBold"
+                    Cursor="Hand"
+                    Click="BtnDialogDeny_Click">
+              <Button.Resources>
+                <Style TargetType="Border"><Setter Property="CornerRadius" Value="14" /></Style>
+              </Button.Resources>
+            </Button>
+          </StackPanel>
+        </Border>
+
+        <!-- TOAST PILL -->
+        <Border x:Name="ToastBorder"
+                Visibility="Collapsed"
+                MaxWidth="472"
+                Margin="0,6,0,0"
+                Padding="16,9"
+                CornerRadius="18"
+                Background="#EE18181D"
+                BorderBrush="#22FFFFFF"
+                BorderThickness="1"
+                Cursor="Hand"
+                MouseLeftButtonUp="ToastBorder_MouseLeftButtonUp">
+          <TextBlock x:Name="ToastText" Text="" Foreground="#FAFAFA" FontSize="12.5" TextWrapping="Wrap" />
+        </Border>
+
+        <!-- RESULT CARD WITH INTEGRATED FOLLOW-UP + NATIVE MIC -->
+        <Border x:Name="ResultBorder"
+                Visibility="Collapsed"
+                Width="472"
+                MaxHeight="440"
+                Margin="0,6,0,0"
+                Padding="18,14,18,14"
+                CornerRadius="22"
+                Background="#F0141419"
+                BorderBrush="#26FFFFFF"
+                BorderThickness="1">
+          <Border.Effect>
+            <DropShadowEffect Color="Black" BlurRadius="34" ShadowDepth="10" Opacity="0.52" />
+          </Border.Effect>
+          <Grid>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="*" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Card Header -->
+            <Grid Grid.Row="0" Margin="0,0,0,10">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Ellipse Width="9" Height="9" Fill="#7DD3FC" Margin="0,0,8,0" />
+                <TextBlock Text="AURA" Foreground="#E4E4E7" FontSize="12.5" FontWeight="SemiBold" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="BtnCopyResult"
+                        Width="26" Height="26"
+                        Margin="0,0,6,0"
+                        Background="#14FFFFFF"
+                        Foreground="#D4D4D8"
+                        BorderThickness="0"
+                        Content="⧉"
+                        FontSize="12"
+                        Cursor="Hand"
+                        ToolTip="Antwort kopieren"
+                        Click="BtnCopyResult_Click">
+                  <Button.Resources>
+                    <Style TargetType="Border"><Setter Property="CornerRadius" Value="13" /></Style>
+                  </Button.Resources>
+                </Button>
+                <Button Width="26" Height="26"
+                        Background="#14FFFFFF"
+                        Foreground="#D4D4D8"
+                        BorderThickness="0"
+                        Content="✕"
+                        FontSize="11"
+                        Cursor="Hand"
+                        ToolTip="Schließen (Esc)"
+                        Click="BtnCloseResult_Click">
+                  <Button.Resources>
+                    <Style TargetType="Border"><Setter Property="CornerRadius" Value="13" /></Style>
+                  </Button.Resources>
+                </Button>
+              </StackPanel>
+            </Grid>
+
+            <!-- Scrollable Result Body -->
+            <ScrollViewer Grid.Row="1" MaxHeight="265" VerticalScrollBarVisibility="Auto" Margin="0,0,0,12">
+              <TextBox x:Name="ResultText"
+                       IsReadOnly="True"
                        Background="Transparent"
                        BorderThickness="0"
-                       Foreground="#FAFAFA"
-                       CaretBrush="#7DD3FC"
-                       FontSize="12.8"
-                       VerticalContentAlignment="Center"
-                       Padding="0,4"
-                       GotFocus="FollowUpInput_GotFocus"
-                       KeyDown="FollowUpInput_KeyDown" />
-              <TextBlock x:Name="FollowUpPlaceholder"
-                         Grid.Column="0"
-                         Text="Folgeauftrag oder Rückfrage…"
-                         Foreground="#A1A1AA"
-                         FontSize="12.8"
-                         VerticalAlignment="Center"
-                         IsHitTestVisible="False" />
-              <Button Grid.Column="1"
-                      Width="28" Height="28"
-                      Background="#FAFAFA"
-                      Foreground="#18181B"
-                      BorderThickness="0"
-                      Content="➤"
-                      FontSize="12"
-                      FontWeight="Bold"
-                      Cursor="Hand"
-                      ToolTip="Weiterfragen"
-                      Click="BtnFollowUpSend_Click">
-                <Button.Resources>
-                  <Style TargetType="Border"><Setter Property="CornerRadius" Value="14" /></Style>
-                </Button.Resources>
-              </Button>
-            </Grid>
-          </Border>
-        </Grid>
-      </Border>
+                       Foreground="#EDEDEF"
+                       FontSize="13.5"
+                       TextWrapping="Wrap" />
+            </ScrollViewer>
 
+            <!-- Follow-Up Input Bar with Native Mic -->
+            <Border Grid.Row="2" Padding="12,4,4,4" CornerRadius="18" Background="#14FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="FollowUpInput"
+                         Grid.Column="0"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Foreground="#FAFAFA"
+                         CaretBrush="#7DD3FC"
+                         FontSize="12.8"
+                         VerticalContentAlignment="Center"
+                         Padding="0,4"
+                         GotFocus="FollowUpInput_GotFocus"
+                         KeyDown="FollowUpInput_KeyDown" />
+                <TextBlock x:Name="FollowUpPlaceholder"
+                           Grid.Column="0"
+                           Text="Folgeauftrag oder Rückfrage…"
+                           Foreground="#A1A1AA"
+                           FontSize="12.8"
+                           VerticalAlignment="Center"
+                           IsHitTestVisible="False" />
+                <Button x:Name="BtnFollowUpVoice"
+                        Grid.Column="1"
+                        Width="28" Height="28"
+                        Margin="4,0,4,0"
+                        Background="#1AFFFFFF"
+                        Foreground="#E4E4E7"
+                        BorderThickness="0"
+                        Cursor="Hand"
+                        ToolTip="Folgeauftrag einsprechen"
+                        Click="BtnFollowUpVoice_Click">
+                  <Button.Resources>
+                    <Style TargetType="Border"><Setter Property="CornerRadius" Value="14" /></Style>
+                  </Button.Resources>
+                  <Path Data="M12,2 A3,3 0 0 1 15,5 V11 A3,3 0 0 1 9,11 V5 A3,3 0 0 1 12,2 Z M6,10 A6,6 0 0 0 18,10 M12,16 V20 M9,20 H15"
+                        Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                        StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                        Width="13" Height="13" Stretch="Uniform" />
+                </Button>
+                <Button Grid.Column="2"
+                        Width="28" Height="28"
+                        Background="#FAFAFA"
+                        Foreground="#18181B"
+                        BorderThickness="0"
+                        Content="➤"
+                        FontSize="12"
+                        FontWeight="Bold"
+                        Cursor="Hand"
+                        ToolTip="Weiterfragen (Enter)"
+                        Click="BtnFollowUpSend_Click">
+                  <Button.Resources>
+                    <Style TargetType="Border"><Setter Property="CornerRadius" Value="14" /></Style>
+                  </Button.Resources>
+                </Button>
+              </Grid>
+            </Border>
+          </Grid>
+        </Border>
+
+      </StackPanel>
     </StackPanel>
   </Grid>
 </Window>

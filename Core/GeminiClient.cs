@@ -20,7 +20,7 @@ namespace AuraWindows.Core
         };
 
         private static readonly string SystemInstruction = """
-Du bist AURA v1.0.2, ein schneller, strukturierter Windows-11-Desktop-Agent (3-Stufen-Architektur: Native Windows Tools -> Windows UI Automation -> Smart Vision & Maus/Tastatur).
+Du bist AURA v1.0.3, ein schneller, strukturierter Windows-11-Desktop-Agent (3-Stufen-Architektur: Native Windows Tools -> Windows UI Automation -> Smart Vision & Maus/Tastatur).
 
 1. DIREKTANTWORT BEI REINER WISSENSFRAGE (0 KLICKS!):
 - Wenn der Nutzer eine reine Wissens-, Rechen-, Erklär- oder Übersetzungsfrage stellt, die KEINE PC-Bedienung braucht UND die du sicher selbst beantworten kannst: Antworte SOFORT in Runde 1 mit "done": true, "actions": [] und der klaren Antwort in "summary"!
@@ -183,7 +183,8 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
                     bool isInteractions = activeModel.StartsWith("gemini-4", StringComparison.OrdinalIgnoreCase);
                     bool isGemma = activeModel.StartsWith("gemma-", StringComparison.OrdinalIgnoreCase);
                     bool omitTemperature = activeModel.StartsWith("gemini-3.5", StringComparison.OrdinalIgnoreCase)
-                        || activeModel.StartsWith("gemini-3.6", StringComparison.OrdinalIgnoreCase);
+                        || activeModel.StartsWith("gemini-3.6", StringComparison.OrdinalIgnoreCase)
+                        || activeModel.StartsWith("gemini-3.8", StringComparison.OrdinalIgnoreCase);
 
                     HttpRequestMessage req;
                     if (isInteractions)
@@ -269,7 +270,7 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
                     if (!res.IsSuccessStatusCode)
                     {
                         if (code == 400 || code == 404)
-                            AuraStorage.MarkModelCooldown(activeModel, 300);
+                            AuraStorage.MarkModelCooldown(activeModel, 600);
                         string errDetail = ExtractApiError(rawBody);
                         throw new Exception($"HTTP {code}: {errDetail}");
                     }
@@ -322,13 +323,100 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
             throw lastError ?? new Exception("Unbekannter Gemini-API-Fehler.");
         }
 
+        public static async Task<(bool Ok, string TextOrError)> TranscribeAudioAsync(AuraConfig cfg, byte[] wavBytes, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(cfg.ApiKey))
+                return (false, "Kein Gemini API-Key hinterlegt.");
+            if (wavBytes == null || wavBytes.Length < 100)
+                return (false, "");
+
+            string audioBase64 = Convert.ToBase64String(wavBytes);
+            string[] audioModels = { "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.5-flash-lite" };
+            string lastErr = "Transkription fehlgeschlagen.";
+
+            foreach (string model in audioModels)
+            {
+                if (AuraStorage.IsModelCoolingDown(model)) continue;
+                var res = await TryTranscribeWithModelAsync(cfg.ApiKey, model, audioBase64, ct);
+                if (res.Ok) return res;
+                lastErr = res.TextOrError;
+            }
+
+            // Fallback if all preferred audio models were cooling down
+            return await TryTranscribeWithModelAsync(cfg.ApiKey, "gemini-3.1-flash-lite", audioBase64, ct);
+        }
+
+        private static async Task<(bool Ok, string TextOrError)> TryTranscribeWithModelAsync(string apiKey, string model, string audioBase64, CancellationToken ct)
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(15000);
+            try
+            {
+                AuraStorage.RecordModelCall(model);
+                string endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(apiKey)}";
+                var body = new JsonObject
+                {
+                    ["contents"] = new JsonArray
+                    {
+                        new JsonObject
+                        {
+                            ["role"] = "user",
+                            ["parts"] = new JsonArray
+                            {
+                                new JsonObject
+                                {
+                                    ["text"] = "Transkribiere diese Sprachaufnahme exakt als reinen deutschen Text ohne Anführungszeichen, Kommentare oder Erklärungen. Schreibe App- und Produktnamen korrekt (z.B. PowerPoint, Google Drive, Firefox, WhatsApp, VS Code). Falls nur Stille oder Rauschen zu hören ist, antworte komplett leer."
+                                },
+                                new JsonObject
+                                {
+                                    ["inlineData"] = new JsonObject
+                                    {
+                                        ["mimeType"] = "audio/wav",
+                                        ["data"] = audioBase64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+
+                using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
+                {
+                    Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
+                };
+                using var res = await Http.SendAsync(req, cts.Token);
+                string raw = await res.Content.ReadAsStringAsync(cts.Token);
+                int code = (int)res.StatusCode;
+
+                if (code == 429 || code == 503)
+                {
+                    AuraStorage.MarkModelCooldown(model, code == 429 ? 90 : 75);
+                    return (false, $"HTTP {code}");
+                }
+                if (!res.IsSuccessStatusCode)
+                {
+                    if (code == 400 || code == 404) AuraStorage.MarkModelCooldown(model, 600);
+                    return (false, $"HTTP {code}: {ExtractApiError(raw)}");
+                }
+
+                string txt = ExtractModelText(raw, isInteractions: false).Trim().Trim('"');
+                AuraStorage.ClearModelCooldown(model);
+                AuraStorage.IncrementQuota(model);
+                return (true, txt);
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message);
+            }
+        }
+
         public static async Task<(bool Ok, string Message)> TestConnectionAsync(AuraConfig cfg)
         {
             if (string.IsNullOrWhiteSpace(cfg.ApiKey)) return (false, "Bitte zuerst einen API-Key eingeben.");
             using var cts = new CancellationTokenSource(15000);
             try
             {
-                string model = string.IsNullOrWhiteSpace(cfg.Model) ? "gemini-3.5-flash-lite" : cfg.Model;
+                string model = string.IsNullOrWhiteSpace(cfg.Model) ? "gemini-3.1-flash-lite" : cfg.Model;
                 bool isInteractions = model.StartsWith("gemini-4", StringComparison.OrdinalIgnoreCase);
                 HttpRequestMessage req;
 

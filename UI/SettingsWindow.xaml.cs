@@ -49,16 +49,16 @@ namespace AuraWindows.UI
             CfgAutoRoute.IsChecked = cfg.AutoRouting;
             CfgVision.IsChecked = cfg.VisionEnabled;
             CfgSafety.IsChecked = cfg.SafetyGuard;
-            CfgTts.IsChecked = cfg.TtsEnabled;
             CfgScreenEffects.IsChecked = cfg.ScreenEffectsEnabled;
-            CfgBubble.IsChecked = cfg.AutoShowBubble;
+            CfgTts.IsChecked = cfg.TtsEnabled;
+            CfgAlwaysShowOrb.IsChecked = cfg.AlwaysShowOrb;
 
             CfgModel.SelectedIndex = cfg.Model switch
             {
-                "gemini-3.1-flash-lite" => 1,
-                "gemini-3.6-flash" => 2,
-                "gemma-4-26b-a4b-it" => 3,
-                "gemma-4-31b-it" => 4,
+                "gemini-3.8-flash" => 1,
+                "gemma-4-26b-a4b-it" => 2,
+                "gemma-4-31b-it" => 3,
+                "gemini-3.5-flash-lite" => 4,
                 "gemini-4-hydrogen" => 5,
                 _ => 0
             };
@@ -69,13 +69,13 @@ namespace AuraWindows.UI
         private void RefreshStats()
         {
             var q = AuraStorage.GetQuotaState();
-            int f35 = q.Counts.TryGetValue("gemini-3.5-flash-lite", out int a) ? a : 0;
-            int f31 = q.Counts.TryGetValue("gemini-3.1-flash-lite", out int b) ? b : 0;
-            int f36 = q.Counts.TryGetValue("gemini-3.6-flash", out int f) ? f : 0;
+            int f31 = q.Counts.TryGetValue("gemini-3.1-flash-lite", out int a) ? a : 0;
+            int f38 = q.Counts.TryGetValue("gemini-3.8-flash", out int b) ? b : 0;
             int g4 = (q.Counts.TryGetValue("gemma-4-26b-a4b-it", out int g1) ? g1 : 0) + (q.Counts.TryGetValue("gemma-4-31b-it", out int g2) ? g2 : 0);
+            int f35 = q.Counts.TryGetValue("gemini-3.5-flash-lite", out int d) ? d : 0;
             int h4 = q.Counts.TryGetValue("gemini-4-hydrogen", out int c) ? c : 0;
             int mem = AuraStorage.GetSessionMemory().Count;
-            TxtQuotaInfo.Text = $"Heute: 3.5L {f35}/500 · 3.1L {f31}/500 · 3.6F {f36}/250 · Gemma4 {g4} · H4 {h4}/20 · Mem: {mem}";
+            TxtQuotaInfo.Text = $"Heute: 3.1L {f31}/500 · 3.8F {f38}/250 · Gemma4 {g4} · 3.5L {f35}/500 · H4 {h4}/20 · Mem: {mem}";
 
             var dev = DeviceScanner.GetOrScanProfile();
             TxtDeviceSummary.Text = $"PC: {dev.MachineName} · {dev.Apps.Count} installierte Apps indexiert (Stand: {dev.ScannedAt})";
@@ -84,7 +84,7 @@ namespace AuraWindows.UI
         private AuraConfig ReadUiConfig()
         {
             var existing = AuraStorage.LoadConfig();
-            string selectedModel = (CfgModel.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "gemini-3.5-flash-lite";
+            string selectedModel = (CfgModel.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "gemini-3.1-flash-lite";
             int maxRounds = int.TryParse(CfgMaxRounds.Text.Trim(), out int mr) ? Math.Clamp(mr, 4, 30) : 15;
 
             existing.ApiKey = CfgApiKey.Password.Trim();
@@ -94,9 +94,9 @@ namespace AuraWindows.UI
             existing.AutoRouting = CfgAutoRoute.IsChecked == true;
             existing.VisionEnabled = CfgVision.IsChecked == true;
             existing.SafetyGuard = CfgSafety.IsChecked == true;
-            existing.TtsEnabled = CfgTts.IsChecked == true;
             existing.ScreenEffectsEnabled = CfgScreenEffects.IsChecked == true;
-            existing.AutoShowBubble = CfgBubble.IsChecked == true;
+            existing.TtsEnabled = CfgTts.IsChecked == true;
+            existing.AlwaysShowOrb = CfgAlwaysShowOrb.IsChecked == true;
             return existing;
         }
 
@@ -104,7 +104,7 @@ namespace AuraWindows.UI
         {
             PaneSettings.Visibility = Visibility.Visible;
             PaneDebug.Visibility = Visibility.Collapsed;
-            TabBtnSettings.Background = new SolidColorBrush(Color.FromRgb(39, 39, 42));
+            TabBtnSettings.Background = new SolidColorBrush(Color.FromRgb(39, 39, 48));
             TabBtnSettings.Foreground = Brushes.White;
             TabBtnDebug.Background = Brushes.Transparent;
             TabBtnDebug.Foreground = new SolidColorBrush(Color.FromRgb(161, 161, 170));
@@ -115,7 +115,7 @@ namespace AuraWindows.UI
         {
             PaneSettings.Visibility = Visibility.Collapsed;
             PaneDebug.Visibility = Visibility.Visible;
-            TabBtnDebug.Background = new SolidColorBrush(Color.FromRgb(39, 39, 42));
+            TabBtnDebug.Background = new SolidColorBrush(Color.FromRgb(39, 39, 48));
             TabBtnDebug.Foreground = Brushes.White;
             TabBtnSettings.Background = Brushes.Transparent;
             TabBtnSettings.Foreground = new SolidColorBrush(Color.FromRgb(161, 161, 170));
@@ -157,10 +157,7 @@ namespace AuraWindows.UI
             TxtStatus.Text = "✓ Session-Memory geleert.";
         }
 
-        private void BtnOpenPrompt_Click(object sender, RoutedEventArgs e)
-        {
-            _onOpenPrompt();
-        }
+        private void BtnOpenPrompt_Click(object sender, RoutedEventArgs e) => _onOpenPrompt();
 
         private void BtnDebugRefresh_Click(object sender, RoutedEventArgs e) => RefreshDebugReports();
 
@@ -180,12 +177,12 @@ namespace AuraWindows.UI
             {
                 DebugListPanel.Children.Add(new Border
                 {
-                    Background = new SolidColorBrush(Color.FromRgb(24, 24, 27)),
+                    Background = new SolidColorBrush(Color.FromRgb(23, 23, 27)),
                     CornerRadius = new CornerRadius(12),
                     Padding = new Thickness(18),
                     Child = new TextBlock
                     {
-                        Text = "Noch keine Debug-Berichte gespeichert.\nDrücke Alt+A oder klicke auf den Orb, um eine Anfrage zu starten.",
+                        Text = "Noch keine Debug-Berichte gespeichert.\nDrücke Alt+A, um AURA vom oberen Bildschirmrand hervorzuholen.",
                         Foreground = new SolidColorBrush(Color.FromRgb(113, 113, 122)),
                         TextAlignment = TextAlignment.Center,
                         TextWrapping = TextWrapping.Wrap
@@ -207,7 +204,7 @@ namespace AuraWindows.UI
                 {
                     Text = string.Join("\n", r.Entries),
                     IsReadOnly = true,
-                    Background = new SolidColorBrush(Color.FromRgb(14, 14, 16)),
+                    Background = new SolidColorBrush(Color.FromRgb(14, 14, 17)),
                     Foreground = new SolidColorBrush(Color.FromRgb(161, 161, 170)),
                     BorderThickness = new Thickness(0),
                     FontFamily = new FontFamily("Consolas"),
@@ -223,7 +220,7 @@ namespace AuraWindows.UI
                     Content = "Bericht kopieren",
                     Height = 30,
                     Margin = new Thickness(0, 8, 0, 0),
-                    Background = new SolidColorBrush(Color.FromRgb(34, 34, 38)),
+                    Background = new SolidColorBrush(Color.FromRgb(34, 34, 42)),
                     Foreground = new SolidColorBrush(Color.FromRgb(228, 228, 231)),
                     BorderThickness = new Thickness(0),
                     Cursor = System.Windows.Input.Cursors.Hand
@@ -249,7 +246,7 @@ namespace AuraWindows.UI
                 contentStack.Children.Add(logBox);
                 contentStack.Children.Add(copyBtn);
 
-                var headerGrid = new Grid { Width = 420 };
+                var headerGrid = new Grid { Width = 430 };
                 headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -282,8 +279,8 @@ namespace AuraWindows.UI
 
                 DebugListPanel.Children.Add(new Border
                 {
-                    Background = new SolidColorBrush(Color.FromRgb(24, 24, 27)),
-                    BorderBrush = new SolidColorBrush(Color.FromRgb(39, 39, 42)),
+                    Background = new SolidColorBrush(Color.FromRgb(23, 23, 27)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(38, 38, 46)),
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(12),
                     Padding = new Thickness(10, 8, 10, 8),
