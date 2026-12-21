@@ -1,0 +1,124 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using AuraWindows.Core;
+using AuraWindows.UI;
+using Forms = System.Windows.Forms;
+
+namespace AuraWindows
+{
+    public partial class App : Application
+    {
+        private Mutex? _singleInstanceMutex;
+        private Forms.NotifyIcon? _trayIcon;
+        private UiaScanner? _scanner;
+        private AgentEngine? _engine;
+        private OverlayWindow? _overlay;
+        private SettingsWindow? _settingsWindow;
+
+        protected override void OnStartup(StartupEventArgs e)
+        {
+            base.OnStartup(e);
+
+            bool createdNew;
+            _singleInstanceMutex = new Mutex(true, "AURA_Windows11_Agent_SingleInstance", out createdNew);
+            if (!createdNew)
+            {
+                MessageBox.Show("AURA läuft bereits im Hintergrund (siehe System-Tray unten rechts oder Alt+A).", "AURA", MessageBoxButton.OK, MessageBoxImage.Information);
+                Shutdown();
+                return;
+            }
+
+            _scanner = new UiaScanner();
+            _overlay = new OverlayWindow(_scanner);
+            _engine = new AgentEngine(_scanner, _overlay);
+            _overlay.AttachEngine(_engine, OpenSettingsWindow);
+            _overlay.Show();
+
+            InitTrayIcon();
+
+            // Background device scan on first startup
+            Task.Run(() => DeviceScanner.GetOrScanProfile());
+
+            // Open settings on first start if API key is missing
+            var cfg = AuraStorage.LoadConfig();
+            if (string.IsNullOrWhiteSpace(cfg.ApiKey))
+            {
+                OpenSettingsWindow();
+            }
+        }
+
+        private void InitTrayIcon()
+        {
+            Icon? icon = null;
+            try
+            {
+                string icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "aura.ico");
+                if (File.Exists(icoPath)) icon = new Icon(icoPath);
+            }
+            catch { }
+
+            var menu = new Forms.ContextMenuStrip();
+            menu.Items.Add("Prompt öffnen (Alt+A)", null, (_, _) => Dispatcher.Invoke(() => _overlay?.TogglePromptPill(true)));
+            menu.Items.Add("Einstellungen & Debug-Konsole", null, (_, _) => Dispatcher.Invoke(OpenSettingsWindow));
+            menu.Items.Add("Agent stoppen (Strg+Alt+S)", null, (_, _) => Dispatcher.Invoke(() => _engine?.Stop()));
+            menu.Items.Add(new Forms.ToolStripSeparator());
+            menu.Items.Add("Bubble ein-/ausblenden", null, (_, _) => Dispatcher.Invoke(() => _overlay?.ToggleBubbleVisibility()));
+            menu.Items.Add("Beenden", null, (_, _) => Dispatcher.Invoke(ExitApp));
+
+            _trayIcon = new Forms.NotifyIcon
+            {
+                Icon = icon ?? SystemIcons.Application,
+                Text = "AURA Windows 11 Agent (Alt+A)",
+                Visible = true,
+                ContextMenuStrip = menu
+            };
+            _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(OpenSettingsWindow);
+        }
+
+        public void OpenSettingsWindow()
+        {
+            if (_settingsWindow == null || !_settingsWindow.IsLoaded)
+            {
+                _settingsWindow = new SettingsWindow(
+                    onConfigSaved: () => _overlay?.ApplyConfig(),
+                    onOpenPrompt: () => _overlay?.TogglePromptPill(true));
+                _settingsWindow.Show();
+            }
+            else
+            {
+                if (_settingsWindow.WindowState == WindowState.Minimized)
+                    _settingsWindow.WindowState = WindowState.Normal;
+                _settingsWindow.Activate();
+            }
+        }
+
+        private void ExitApp()
+        {
+            try { _engine?.Stop(silent: true); } catch { }
+            try
+            {
+                if (_trayIcon != null)
+                {
+                    _trayIcon.Visible = false;
+                    _trayIcon.Dispose();
+                    _trayIcon = null;
+                }
+            }
+            catch { }
+            try { _settingsWindow?.Close(); } catch { }
+            try { _overlay?.Close(); } catch { }
+            try { _singleInstanceMutex?.ReleaseMutex(); _singleInstanceMutex?.Dispose(); } catch { }
+            Shutdown();
+        }
+
+        protected override void OnExit(ExitEventArgs e)
+        {
+            try { _trayIcon?.Dispose(); } catch { }
+            base.OnExit(e);
+        }
+    }
+}

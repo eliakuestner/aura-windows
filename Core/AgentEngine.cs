@@ -1,0 +1,479 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using AuraWindows.Models;
+
+namespace AuraWindows.Core
+{
+    public interface IAgentUiCallback
+    {
+        void OnHudUpdate(bool running, int round, int maxRounds, string message, string phase);
+        void OnResult(string text, bool speak);
+        void OnToast(string text, string type);
+        Task<bool> AskConfirmAsync(string prompt);
+        Task<bool> AskContinueAsync(string prompt);
+    }
+
+    public sealed class AgentEngine
+    {
+        private sealed record PreviousRunContext(string Goal, string Summary, List<string> Notes);
+
+        private static readonly Regex SensitiveRe = new(
+            @"\b(löschen|delete|remove|entfernen|kaufen|buy|bestellen|order|bezahlen|pay|senden|send|absenden|formatieren|deinstallieren|uninstall)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex CompletionBtnRe = new(
+            @"\b(senden|send|absenden|posten|post|veröffentlichen|speichern|save|fertig|erstellen|create|bestätigen|confirm)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private readonly UiaScanner _scanner;
+        private readonly IAgentUiCallback _ui;
+
+        private CancellationTokenSource? _cts;
+        private PreviousRunContext? _lastRunContext;
+
+        public bool IsRunning => _cts != null && !_cts.IsCancellationRequested;
+
+        public AgentEngine(UiaScanner scanner, IAgentUiCallback ui)
+        {
+            _scanner = scanner;
+            _ui = ui;
+        }
+
+        public void Start(string goal) => LaunchGoal(goal, followUp: false);
+        public void StartFollowUp(string goal) => LaunchGoal(goal, followUp: true);
+
+        private void LaunchGoal(string goal, bool followUp)
+        {
+            Stop(silent: true);
+            var cfg = AuraStorage.LoadConfig();
+            if (string.IsNullOrWhiteSpace(cfg.ApiKey))
+            {
+                _ui.OnToast("Kein Gemini API-Key hinterlegt – bitte im System-Tray unter Einstellungen eintragen.", "error");
+                return;
+            }
+
+            var prev = followUp ? _lastRunContext : null;
+            _cts = new CancellationTokenSource();
+            var token = _cts.Token;
+            Task.Run(() => RunLoopAsync(goal, cfg, prev, followUp, token), token);
+        }
+
+        public void Stop(bool silent = false)
+        {
+            try { _cts?.Cancel(); } catch { }
+            _cts = null;
+            if (!silent)
+            {
+                AuraStorage.DebugFinishRun("Gestoppt", "Vom Nutzer gestoppt.");
+                _ui.OnHudUpdate(false, 0, 0, "", "idle");
+                _ui.OnToast("Gestoppt.", "info");
+            }
+        }
+
+        private async Task RunLoopAsync(string rawGoal, AuraConfig cfg, PreviousRunContext? prevCtx, bool isFollowUp, CancellationToken ct)
+        {
+            AuraStorage.DebugStartRun(rawGoal, isFollowUp);
+
+            string effectiveGoal = prevCtx != null
+                ? $"FOLGEAUFTRAG aufbauend auf vorherigem Auftrag (\"{prevCtx.Goal}\" -> Ergebnis: \"{prevCtx.Summary}\"): {rawGoal}"
+                : rawGoal;
+
+            var plan = new List<string>();
+            var notes = prevCtx != null ? new List<string>(prevCtx.Notes) : new List<string>();
+            var history = new List<string>();
+            if (prevCtx != null)
+            {
+                history.Add($"KONTEXT: Vorheriger Auftrag war \"{prevCtx.Goal}\" (Ergebnis: \"{prevCtx.Summary}\"). Führe den Folgeauftrag direkt weiter.");
+            }
+
+            int maxRounds = Math.Clamp(cfg.MaxRounds, 4, 30);
+            int round = 0;
+            int completionGuardRejects = 0;
+            bool lastActionWasUnsentType = false;
+            bool forceVisionNext = false;
+            bool escalateNext = false;
+            var recentSigs = new List<string>();
+            int stuckStreak = 0;
+            string lastFailureReason = "";
+            string lastThought = "";
+            bool finishedCleanly = false;
+
+            try
+            {
+                // Restore focus to last external window before scanning
+                if (_scanner.LastExternalHwnd != IntPtr.Zero && NativeMethods.IsWindow(_scanner.LastExternalHwnd))
+                {
+                    NativeMethods.SetForegroundWindow(_scanner.LastExternalHwnd);
+                    await Task.Delay(180, ct);
+                }
+
+                while (!ct.IsCancellationRequested)
+                {
+                    round++;
+
+                    if (stuckStreak >= 3 || round > maxRounds)
+                    {
+                        string promptMsg = stuckStreak >= 3
+                            ? (string.IsNullOrWhiteSpace(lastFailureReason) ? "Keine Veränderung nach 3 Versuchen – weitermachen?" : $"{lastFailureReason} – weitermachen?")
+                            : $"{maxRounds} Schritte erreicht – weitermachen?";
+
+                        AuraStorage.DebugLog("PAUSE", $"Runde {round}: {promptMsg}");
+                        _ui.OnHudUpdate(true, round, maxRounds, promptMsg, "paused");
+                        bool wantsMore = await _ui.AskContinueAsync(promptMsg);
+                        if (!wantsMore || ct.IsCancellationRequested)
+                        {
+                            finishedCleanly = true;
+                            AuraStorage.DebugFinishRun("Pausiert", promptMsg);
+                            _ui.OnHudUpdate(false, round, maxRounds, "", "idle");
+                            _ui.OnToast("Pausiert.", "info");
+                            return;
+                        }
+                        if (round > maxRounds) maxRounds += 10;
+                        stuckStreak = 0;
+                        escalateNext = true;
+                        forceVisionNext = true;
+                    }
+
+                    string displayMsg = string.IsNullOrWhiteSpace(lastThought) ? "Ich schaue mir deine Anfrage an…" : lastThought;
+                    _ui.OnHudUpdate(true, round, maxRounds, displayMsg, "thinking");
+
+                    bool shouldCaptureVision = cfg.VisionEnabled && (round == 1 || forceVisionNext || escalateNext);
+                    var snap = _scanner.CaptureSnapshot(round, captureScreenshot: shouldCaptureVision);
+                    if (!shouldCaptureVision && cfg.VisionEnabled && snap.Elements.Count < 6)
+                    {
+                        snap.ScreenshotBase64 = ScreenCapture.CaptureMonitorBase64(snap.MonitorBounds);
+                    }
+                    forceVisionNext = false;
+
+                    AuraStorage.DebugLog($"R{round}", $"App={snap.ProcessName} (\"{snap.WindowTitle}\") | Elem={snap.Elements.Count} | Vision={snap.ScreenshotBase64 != null}");
+
+                    string phase = escalateNext ? "escalate" : (completionGuardRejects > 0 ? "verifying" : (round == 1 ? "thinking" : "acting"));
+                    escalateNext = false;
+
+                    var response = await GeminiClient.RequestNextStepAsync(
+                        cfg, effectiveGoal, round, snap, plan, notes, history, phase,
+                        status =>
+                        {
+                            AuraStorage.DebugLog("API", status);
+                            _ui.OnHudUpdate(true, round, maxRounds, status, "thinking");
+                        },
+                        ct);
+
+                    if (plan.Count == 0 && response.Plan.Count > 0) plan.AddRange(response.Plan.Take(6));
+                    if (!string.IsNullOrWhiteSpace(response.SaveNote)) notes.Add(response.SaveNote.Trim());
+                    if (!string.IsNullOrWhiteSpace(response.Thought)) lastThought = response.Thought.Trim();
+
+                    AuraStorage.DebugLog("AI", $"Gedanke: \"{lastThought}\" | done={response.Done} | fail={response.Fail} | Aktionen={response.Actions.Count}");
+                    _ui.OnHudUpdate(true, round, maxRounds, lastThought, "acting");
+
+                    if (response.Fail)
+                    {
+                        string msg = string.IsNullOrWhiteSpace(response.Summary) ? "Aufgabe konnte nicht abgeschlossen werden." : response.Summary;
+                        finishedCleanly = true;
+                        AuraStorage.DebugFinishRun("Fehler", msg);
+                        _ui.OnHudUpdate(false, round, maxRounds, "", "idle");
+                        _ui.OnToast(msg, "error");
+                        return;
+                    }
+
+                    var actions = response.Actions.Take(6).ToList();
+
+                    // CRITICAL: Always execute returned actions FIRST even if Gemini simultaneously returned done:true!
+                    if (actions.Count > 0)
+                    {
+                        string sig = string.Join("|", actions.Select(a => $"{a.Action}:{a.Id}:{a.Text}:{a.Query}:{a.Path}:{a.Target}:{a.Command}:{a.X}:{a.Y}"));
+                        bool isDirectRepeat = recentSigs.LastOrDefault() == sig;
+                        bool isPingPong = recentSigs.Count >= 2 && recentSigs[^2] == sig;
+                        int repeatsInWindow = recentSigs.TakeLast(6).Count(s => s == sig);
+
+                        if (isDirectRepeat || isPingPong || repeatsInWindow >= 2)
+                        {
+                            stuckStreak++;
+                            lastFailureReason = isPingPong ? "Ping-Pong-Schleife erkannt" : "Aktion wiederholt sich ohne Fortschritt";
+                            AuraStorage.DebugLog("LOOP", $"{lastFailureReason} ({stuckStreak}/3): {sig}");
+                            history.Add($"LOOP_HINWEIS: {lastFailureReason} ({stuckStreak}/3). Wähle eine völlig andere Strategie!");
+                            escalateNext = true;
+                            forceVisionNext = true;
+                        }
+                        recentSigs.Add(sig);
+                        if (recentSigs.Count > 10) recentSigs.RemoveAt(0);
+
+                        bool anyProgress = false;
+                        bool anyToolNeedsFollowUp = false;
+
+                        foreach (var act in actions)
+                        {
+                            ct.ThrowIfCancellationRequested();
+
+                            // --- STAGE 1: NATIVE WINDOWS TOOL CATALOG ---
+                            ToolExecutionResult? toolRes = null;
+                            switch (act.Action)
+                            {
+                                case "open_app":
+                                    toolRes = WindowsTools.OpenApp(string.IsNullOrWhiteSpace(act.Text) ? act.Query : act.Text);
+                                    break;
+                                case "focus_window":
+                                    toolRes = WindowsTools.FocusWindow(string.IsNullOrWhiteSpace(act.Text) ? act.Target : act.Text);
+                                    break;
+                                case "open_url":
+                                    toolRes = WindowsTools.OpenUrl(string.IsNullOrWhiteSpace(act.Text) ? act.Target : act.Text);
+                                    break;
+                                case "search_web":
+                                    toolRes = WindowsTools.SearchWeb(string.IsNullOrWhiteSpace(act.Query) ? act.Text : act.Query);
+                                    break;
+                                case "open_folder":
+                                    toolRes = WindowsTools.OpenFolder(string.IsNullOrWhiteSpace(act.Path) ? act.Text : act.Path);
+                                    break;
+                                case "list_files":
+                                    toolRes = WindowsTools.ListFiles(string.IsNullOrWhiteSpace(act.Path) ? act.Text : act.Path);
+                                    break;
+                                case "read_file":
+                                    toolRes = WindowsTools.ReadFile(string.IsNullOrWhiteSpace(act.Path) ? act.Text : act.Path);
+                                    break;
+                                case "create_file":
+                                {
+                                    string targetPath = string.IsNullOrWhiteSpace(act.Path) ? "Desktop\\aura_notiz.txt" : act.Path;
+                                    if (cfg.SafetyGuard && File.Exists(WindowsTools.ExpandUserPath(targetPath)))
+                                    {
+                                        bool okWrite = await _ui.AskConfirmAsync($"Datei überschreiben: {Path.GetFileName(targetPath)}?");
+                                        if (!okWrite) { Stop(silent: false); return; }
+                                    }
+                                    toolRes = WindowsTools.CreateFile(targetPath, act.Text);
+                                    break;
+                                }
+                                case "clipboard_write":
+                                    toolRes = WindowsTools.WriteClipboard(act.Text);
+                                    break;
+                                case "media_control":
+                                    toolRes = await WindowsTools.MediaControlAsync(string.IsNullOrWhiteSpace(act.Command) ? act.Text : act.Command);
+                                    break;
+                                case "open_settings":
+                                    toolRes = WindowsTools.OpenSettings(string.IsNullOrWhiteSpace(act.Target) ? act.Text : act.Target);
+                                    break;
+                                case "run_powershell":
+                                {
+                                    string psCmd = string.IsNullOrWhiteSpace(act.Command) ? act.Text : act.Command;
+                                    if (cfg.SafetyGuard)
+                                    {
+                                        string preview = psCmd.Length > 52 ? psCmd[..52] + "…" : psCmd;
+                                        bool okPs = await _ui.AskConfirmAsync($"PowerShell ausführen: „{preview}“?");
+                                        if (!okPs) { Stop(silent: false); return; }
+                                    }
+                                    toolRes = await WindowsTools.RunPowerShellAsync(psCmd);
+                                    break;
+                                }
+                            }
+
+                            if (toolRes != null)
+                            {
+                                AuraStorage.DebugLog("TOOL", toolRes.Log);
+                                history.Add(toolRes.Log);
+                                if (toolRes.Success)
+                                {
+                                    anyProgress = true;
+                                    lastActionWasUnsentType = false;
+                                    if (toolRes.ForceVisionNext) forceVisionNext = true;
+                                    if (toolRes.NeedsFollowUpClick) anyToolNeedsFollowUp = true;
+                                }
+                                else
+                                {
+                                    lastFailureReason = $"Tool '{act.Action}' fehlgeschlagen";
+                                }
+                                await Task.Delay(toolRes.DelayAfterMs, ct);
+                                continue;
+                            }
+
+                            // --- STAGE 2 & 3: UI AUTOMATION + WIN32 INPUT ---
+                            switch (act.Action)
+                            {
+                                case "click":
+                                case "double_click":
+                                case "right_click":
+                                {
+                                    int? resolvedId = act.Id ?? (!string.IsNullOrWhiteSpace(act.Text) ? _scanner.FindElementIdByLabel(act.Text) : null);
+                                    var el = resolvedId.HasValue ? _scanner.GetElement(resolvedId.Value) : null;
+                                    if (el != null)
+                                    {
+                                        if (cfg.SafetyGuard && SensitiveRe.IsMatch(el.Label))
+                                        {
+                                            bool allowed = await _ui.AskConfirmAsync($"„{el.Label}“ klicken?");
+                                            if (!allowed) { Stop(silent: false); return; }
+                                        }
+                                        var (ok, detail) = await _scanner.ClickElementAsync(
+                                            el,
+                                            rightClick: act.Action == "right_click",
+                                            doubleClick: act.Action == "double_click");
+                                        AuraStorage.DebugLog("CLICK", detail);
+                                        history.Add(detail);
+                                        if (ok) { anyProgress = true; lastActionWasUnsentType = false; }
+                                    }
+                                    else if (act.X.HasValue && act.Y.HasValue)
+                                    {
+                                        var pt = InputController.ResolveScreenPoint(act.X.Value, act.Y.Value, snap.MonitorBounds);
+                                        await InputController.ClickAbsoluteAsync(pt.X, pt.Y, act.Action == "right_click", act.Action == "double_click");
+                                        anyProgress = true;
+                                        lastActionWasUnsentType = false;
+                                        forceVisionNext = true;
+                                        AuraStorage.DebugLog("CLICK_FB", $"({act.X:0.00},{act.Y:0.00}) -> ({pt.X},{pt.Y})");
+                                        history.Add($"click_at ({pt.X},{pt.Y}) -> ok");
+                                    }
+                                    else
+                                    {
+                                        lastFailureReason = $"Element \"{act.Text}\" nicht gefunden";
+                                        AuraStorage.DebugLog("CLICK", $"FEHLER: id={act.Id}, text=\"{act.Text}\" nicht gefunden!");
+                                        history.Add($"FEHLER: Element id={act.Id} (\"{act.Text}\") nicht gefunden. Nutze gültige ID oder click_at!");
+                                    }
+                                    break;
+                                }
+
+                                case "click_at":
+                                {
+                                    var pt = InputController.ResolveScreenPoint(act.X ?? 0.5, act.Y ?? 0.5, snap.MonitorBounds);
+                                    await InputController.ClickAbsoluteAsync(pt.X, pt.Y);
+                                    anyProgress = true;
+                                    lastActionWasUnsentType = false;
+                                    forceVisionNext = true;
+                                    AuraStorage.DebugLog("CLICK_AT", $"({act.X},{act.Y}) -> ({pt.X},{pt.Y})");
+                                    history.Add($"click_at ({pt.X},{pt.Y}) -> ok");
+                                    break;
+                                }
+
+                                case "drag":
+                                {
+                                    var p1 = InputController.ResolveScreenPoint(act.X ?? 0.3, act.Y ?? 0.5, snap.MonitorBounds);
+                                    var p2 = InputController.ResolveScreenPoint(act.X2 ?? 0.7, act.Y2 ?? 0.5, snap.MonitorBounds);
+                                    await InputController.DragAbsoluteAsync(p1.X, p1.Y, p2.X, p2.Y);
+                                    anyProgress = true;
+                                    forceVisionNext = true;
+                                    AuraStorage.DebugLog("DRAG", $"({p1.X},{p1.Y}) -> ({p2.X},{p2.Y})");
+                                    history.Add($"drag ({p1.X},{p1.Y}) -> ({p2.X},{p2.Y})");
+                                    break;
+                                }
+
+                                case "type":
+                                {
+                                    var el = act.Id.HasValue ? _scanner.GetElement(act.Id.Value) : null;
+                                    var (ok, detail) = await _scanner.TypeIntoElementAsync(el, act.Text, act.Submit);
+                                    AuraStorage.DebugLog("TYPE", detail);
+                                    history.Add(detail);
+                                    if (ok)
+                                    {
+                                        anyProgress = true;
+                                        lastActionWasUnsentType = !act.Submit;
+                                    }
+                                    break;
+                                }
+
+                                case "hotkey":
+                                case "shortcut":
+                                case "press":
+                                {
+                                    string combo = string.IsNullOrWhiteSpace(act.Text) ? "Enter" : act.Text;
+                                    bool ok = await InputController.SendHotkeyAsync(combo);
+                                    AuraStorage.DebugLog("HOTKEY", $"{combo} -> {ok}");
+                                    history.Add($"hotkey {combo} -> {(ok ? "ok" : "fail")}");
+                                    if (ok) { anyProgress = true; lastActionWasUnsentType = false; }
+                                    break;
+                                }
+
+                                case "scroll":
+                                    await InputController.ScrollAsync(act.Direction);
+                                    anyProgress = true;
+                                    AuraStorage.DebugLog("SCROLL", act.Direction);
+                                    history.Add($"scroll {act.Direction}");
+                                    break;
+
+                                case "wait":
+                                    await Task.Delay(1200, ct);
+                                    AuraStorage.DebugLog("WAIT", "1200ms");
+                                    history.Add("wait");
+                                    break;
+                            }
+
+                            await Task.Delay(260, ct);
+                        }
+
+                        if (anyProgress) stuckStreak = 0;
+                        else { stuckStreak++; forceVisionNext = true; }
+
+                        if (response.Done && anyProgress && !anyToolNeedsFollowUp && !lastActionWasUnsentType)
+                        {
+                            string msg = string.IsNullOrWhiteSpace(response.Summary) ? "Auftrag erledigt." : response.Summary;
+                            _lastRunContext = new PreviousRunContext(rawGoal, msg, new List<string>(notes));
+                            AuraStorage.SaveSessionMemory(rawGoal, msg, snap.ProcessName, response.Entities);
+                            finishedCleanly = true;
+                            AuraStorage.DebugFinishRun("Erledigt", msg);
+                            _ui.OnHudUpdate(false, round, maxRounds, "", "idle");
+                            _ui.OnResult(msg, cfg.TtsEnabled);
+                            return;
+                        }
+
+                        await Task.Delay(220, ct);
+                        continue;
+                    }
+
+                    // Handle done=true when actions is empty
+                    if (response.Done)
+                    {
+                        bool isDirectAnswer = (round == 1 && prevCtx == null && history.Count == 0);
+                        if (!isDirectAnswer && completionGuardRejects < 1)
+                        {
+                            var fresh = _scanner.CaptureSnapshot(round, captureScreenshot: false);
+                            var openBtns = fresh.Elements
+                                .Where(e => e.Enabled && !e.Blocked && e.Label.Length <= 28 && CompletionBtnRe.IsMatch(e.Label))
+                                .Take(4)
+                                .ToList();
+
+                            if (lastActionWasUnsentType || openBtns.Count > 0)
+                            {
+                                completionGuardRejects++;
+                                forceVisionNext = true;
+                                string btnList = string.Join(", ", openBtns.Select(b => $"[#{b.Id} \"{b.Label}\"]"));
+                                string reason = lastActionWasUnsentType
+                                    ? "Letzte Aktion war 'type' ohne Absenden!"
+                                    : $"Offene Abschluss-Buttons sichtbar: {btnList}.";
+                                AuraStorage.DebugLog("GUARD", $"done:true geprüft: {reason}");
+                                history.Add($"SYSTEM_CHECK: {reason} Klicke den Button, falls noch nötig; sonst antworte erneut mit done:true.");
+                                await Task.Delay(350, ct);
+                                continue;
+                            }
+                        }
+
+                        string msg = string.IsNullOrWhiteSpace(response.Summary) ? "Auftrag erledigt." : response.Summary;
+                        _lastRunContext = new PreviousRunContext(rawGoal, msg, new List<string>(notes));
+                        AuraStorage.SaveSessionMemory(rawGoal, msg, snap.ProcessName, response.Entities);
+                        finishedCleanly = true;
+                        AuraStorage.DebugFinishRun("Erledigt", msg);
+                        _ui.OnHudUpdate(false, round, maxRounds, "", "idle");
+                        _ui.OnResult(msg, cfg.TtsEnabled);
+                        return;
+                    }
+
+                    finishedCleanly = true;
+                    AuraStorage.DebugFinishRun("Fehler", "Keine ausführbare Aktion erhalten.");
+                    _ui.OnHudUpdate(false, round, maxRounds, "", "idle");
+                    _ui.OnToast("Keine ausführbare Aktion erhalten.", "error");
+                    return;
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                finishedCleanly = true;
+                AuraStorage.DebugFinishRun("Fehler", ex.Message);
+                _ui.OnHudUpdate(false, round, maxRounds, "", "idle");
+                _ui.OnToast(ex.Message, "error");
+            }
+            finally
+            {
+                if (!finishedCleanly)
+                    _ui.OnHudUpdate(false, round, maxRounds, "", "idle");
+            }
+        }
+    }
+}
