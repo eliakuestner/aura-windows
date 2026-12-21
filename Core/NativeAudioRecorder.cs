@@ -16,9 +16,9 @@ namespace AuraWindows.Core
         private const uint CALLBACK_EVENT = 0x00050000;
         private const uint WHDR_DONE = 0x00000001;
         private const int WAVE_MAPPER = -1;
-        private const int SampleRate = 16000;
-        private const short BitsPerSample = 16;
-        private const short Channels = 1;
+        private const int SampleRate = 16000;   
+        private const ushort BitsPerSample = 16;
+        private const ushort Channels = 1;
         private const int BufferCount = 4;
         private const int BufferBytes = 3200; // 100ms chunks at 16kHz 16-bit mono
 
