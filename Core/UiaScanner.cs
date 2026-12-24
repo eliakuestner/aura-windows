@@ -249,6 +249,7 @@ namespace AuraWindows.Core
                 ProcessName = procName,
                 WindowTitle = winTitle,
                 MonitorBounds = monBounds,
+                MediaStatus = MediaStatusHelper.GetMediaStatus(),
                 ScreenText = string.Join(" · ", textSnippets.Distinct()).Length > 1800
                     ? string.Join(" · ", textSnippets.Distinct())[..1800]
                     : string.Join(" · ", textSnippets.Distinct()),
@@ -296,6 +297,10 @@ namespace AuraWindows.Core
 
         public async Task<(bool Ok, string Detail)> TypeIntoElementAsync(UiElementInfo? info, string text, bool submit)
         {
+            string safeVal = text.Replace("\r", " ").Replace("\n", " ").Trim();
+            string preview = safeVal.Length > 48 ? safeVal[..48] + "…" : safeVal;
+            string targetDesc = info != null ? $"[#{info.Id} \"{info.Label}\"]" : "[focus]";
+
             if (info?.Element != null && text.Trim() != "{{CLIPBOARD}}")
             {
                 try
@@ -308,7 +313,7 @@ namespace AuraWindows.Core
                         {
                             vp.SetValue(text);
                             await Task.Delay(120);
-                            return (true, $"UIA ValuePattern [#{info.Id} \"{info.Label}\"]");
+                            return (true, $"Eingetragen {targetDesc} = \"{preview}\" (UIA)");
                         }
                     }
                 }
@@ -324,7 +329,7 @@ namespace AuraWindows.Core
             }
 
             await InputController.TypeUnicodeTextAsync(text, submit);
-            return (true, $"SendInput Type {(info != null ? $"[#{info.Id}]" : "[focus]")} \"{text.Substring(0, Math.Min(32, text.Length))}\"{(submit ? " + Enter" : "")}");
+            return (true, $"Eingetragen {targetDesc} = \"{preview}\"{(submit ? " + Enter" : "")}");
         }
     }
 }

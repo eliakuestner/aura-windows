@@ -45,6 +45,8 @@ namespace AuraWindows.UI
         private double _dragStartLeft;
 
         private TaskCompletionSource<bool>? _pendingDialogTcs;
+        private TaskCompletionSource<string?>? _pendingAskUserTcs;
+        private TaskCompletionSource<bool>? _pendingHandoverTcs;
 
         public OverlayWindow(UiaScanner scanner)
         {
@@ -57,6 +59,8 @@ namespace AuraWindows.UI
                 FollowUpPlaceholder.Visibility = string.IsNullOrEmpty(FollowUpInput.Text) ? Visibility.Visible : Visibility.Collapsed;
             InterjectionInput.TextChanged += (_, _) =>
                 InterjectionPlaceholder.Visibility = string.IsNullOrEmpty(InterjectionInput.Text) ? Visibility.Visible : Visibility.Collapsed;
+            AskUserInput.TextChanged += (_, _) =>
+                AskUserPlaceholder.Visibility = string.IsNullOrEmpty(AskUserInput.Text) ? Visibility.Visible : Visibility.Collapsed;
 
             _recorder.OnAudioLevel += level =>
             {
@@ -162,7 +166,9 @@ namespace AuraWindows.UI
                 || _isListening
                 || ResultBorder.Visibility == Visibility.Visible
                 || ToastBorder.Visibility == Visibility.Visible
-                || DialogBorder.Visibility == Visibility.Visible;
+                || DialogBorder.Visibility == Visibility.Visible
+                || AskUserBorder.Visibility == Visibility.Visible
+                || HandoverBorder.Visibility == Visibility.Visible;
         }
 
         private void RevealOverlay()
@@ -537,18 +543,68 @@ namespace AuraWindows.UI
             _pendingDialogTcs = null;
         }
 
+        private void SubmitAskUserAnswer()
+        {
+            string ans = AskUserInput.Text.Trim();
+            if (string.IsNullOrWhiteSpace(ans)) return;
+            _recorder.StopEarly();
+            AskUserInput.Text = "";
+            AskUserBorder.Visibility = Visibility.Collapsed;
+            SetNoActivate(true);
+            _pendingAskUserTcs?.TrySetResult(ans);
+            _pendingAskUserTcs = null;
+        }
+
+        private void AskUserInput_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter) { e.Handled = true; SubmitAskUserAnswer(); }
+            else if (e.Key == Key.Escape) { e.Handled = true; BtnAskUserCancel_Click(sender, e); }
+        }
+
+        private void BtnAskUserSend_Click(object sender, RoutedEventArgs e) => SubmitAskUserAnswer();
+
+        private async void BtnAskUserVoice_Click(object sender, RoutedEventArgs e) =>
+            await ToggleNativeVoiceAsync(AskUserInput, AskUserPlaceholder, BtnAskUserVoice, SubmitAskUserAnswer);
+
+        private void BtnAskUserCancel_Click(object sender, RoutedEventArgs e)
+        {
+            _recorder.StopEarly();
+            AskUserInput.Text = "";
+            AskUserBorder.Visibility = Visibility.Collapsed;
+            SetNoActivate(true);
+            _pendingAskUserTcs?.TrySetResult(null);
+            _pendingAskUserTcs = null;
+        }
+
+        private void BtnHandoverContinue_Click(object sender, RoutedEventArgs e)
+        {
+            HandoverBorder.Visibility = Visibility.Collapsed;
+            SetNoActivate(true);
+            _pendingHandoverTcs?.TrySetResult(true);
+            _pendingHandoverTcs = null;
+        }
+
+        private void BtnHandoverCancel_Click(object sender, RoutedEventArgs e)
+        {
+            HandoverBorder.Visibility = Visibility.Collapsed;
+            SetNoActivate(true);
+            _pendingHandoverTcs?.TrySetResult(false);
+            _pendingHandoverTcs = null;
+        }
+
         // --- IAgentUiCallback Implementation ---
         public void OnHudUpdate(bool running, int round, int maxRounds, string message, string phase)
         {
             Dispatcher.Invoke(() =>
             {
                 _running = running;
-                _userPaused = running && phase == "user_paused";
-                _thinking = running && !_userPaused && (phase == "thinking" || phase == "verifying");
+                bool isWaitingForUser = running && (phase == "user_paused" || phase == "ask_user" || phase == "handover");
+                _userPaused = isWaitingForUser;
+                _thinking = running && !isWaitingForUser && (phase == "thinking" || phase == "verifying");
 
                 LiquidOrb.SetState(_running, _thinking, _userPaused, _isListening);
                 SyncEffectsOrigin();
-                _effectsWindow?.SetAgentState(_running && !_userPaused, _thinking);
+                _effectsWindow?.SetAgentState(_running && !isWaitingForUser, _thinking);
 
                 if (running)
                 {
@@ -558,7 +614,7 @@ namespace AuraWindows.UI
                     ToastBorder.Visibility = Visibility.Collapsed;
                     _pillOpen = false;
 
-                    if (phase == "paused")
+                    if (phase is "paused" or "ask_user" or "handover")
                     {
                         ThoughtBorder.Visibility = Visibility.Collapsed;
                         InterjectionBar.Visibility = Visibility.Collapsed;
@@ -594,8 +650,14 @@ namespace AuraWindows.UI
                     ThoughtBorder.Visibility = Visibility.Collapsed;
                     InterjectionBar.Visibility = Visibility.Collapsed;
                     DialogBorder.Visibility = Visibility.Collapsed;
+                    AskUserBorder.Visibility = Visibility.Collapsed;
+                    HandoverBorder.Visibility = Visibility.Collapsed;
                     _pendingDialogTcs?.TrySetResult(false);
                     _pendingDialogTcs = null;
+                    _pendingAskUserTcs?.TrySetResult(null);
+                    _pendingAskUserTcs = null;
+                    _pendingHandoverTcs?.TrySetResult(false);
+                    _pendingHandoverTcs = null;
                     CheckAutoHideOverlay();
                 }
             });
@@ -674,6 +736,46 @@ namespace AuraWindows.UI
                 DialogBorder.Visibility = Visibility.Visible;
                 SetNoActivate(false);
                 Activate();
+            });
+            return tcs.Task;
+        }
+
+        public Task<string?> AskUserAsync(string question)
+        {
+            var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Dispatcher.Invoke(() =>
+            {
+                _pendingAskUserTcs?.TrySetResult(null);
+                _pendingAskUserTcs = tcs;
+                RevealOverlay();
+                ThoughtBorder.Visibility = Visibility.Collapsed;
+                DialogBorder.Visibility = Visibility.Collapsed;
+                HandoverBorder.Visibility = Visibility.Collapsed;
+                AskUserQuestion.Text = question;
+                AskUserInput.Text = "";
+                AskUserBorder.Visibility = Visibility.Visible;
+                SetNoActivate(false);
+                Activate();
+                AskUserInput.Focus();
+            });
+            return tcs.Task;
+        }
+
+        public Task<bool> HandoverAsync(string instruction)
+        {
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Dispatcher.Invoke(() =>
+            {
+                _pendingHandoverTcs?.TrySetResult(false);
+                _pendingHandoverTcs = tcs;
+                RevealOverlay();
+                ThoughtBorder.Visibility = Visibility.Collapsed;
+                DialogBorder.Visibility = Visibility.Collapsed;
+                AskUserBorder.Visibility = Visibility.Collapsed;
+                HandoverText.Text = instruction;
+                HandoverBorder.Visibility = Visibility.Visible;
+                // Keep non-activating so the user can interact directly with Login / Captcha / 2FA windows!
+                SetNoActivate(true);
             });
             return tcs.Task;
         }

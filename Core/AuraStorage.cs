@@ -73,6 +73,7 @@ namespace AuraWindows.Core
         private static string? _lastRunId;
 
         public static event Action? OnDebugReportsChanged;
+        public static event Action? OnConfigChanged;
 
         static AuraStorage()
         {
@@ -123,7 +124,48 @@ namespace AuraWindows.Core
             if (changed) SaveConfig(cfg);
             return cfg;
         }
-        public static void SaveConfig(AuraConfig cfg) => WriteJson(ConfigPath, cfg);
+        public static void SaveConfig(AuraConfig cfg)
+        {
+            WriteJson(ConfigPath, cfg);
+            OnConfigChanged?.Invoke();
+        }
+
+        public static (bool Added, string Detail) RememberPreference(string rawPreference, int maxEntries = 15)
+        {
+            string clean = (rawPreference ?? "").Replace("\r", " ").Replace("\n", " ").Trim().TrimStart('-', '•', '*').Trim();
+            if (clean.Length < 4)
+                return (false, "Präferenz zu kurz oder leer – ignoriert.");
+            if (clean.Length > 180) clean = clean[..180].Trim();
+
+            lock (SyncLock)
+            {
+                var cfg = LoadConfig();
+                var existingLines = (cfg.UserKnowledge ?? "")
+                    .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(l => l.Trim())
+                    .Where(l => !string.IsNullOrWhiteSpace(l))
+                    .ToList();
+
+                string normNew = clean.ToLowerInvariant();
+                bool duplicate = existingLines.Any(line =>
+                {
+                    string normLine = line.TrimStart('-', '•', '*').Trim().ToLowerInvariant();
+                    return normLine == normNew || (normLine.Length >= 8 && normLine.Contains(normNew)) || (normNew.Length >= 8 && normNew.Contains(normLine));
+                });
+
+                if (duplicate)
+                    return (true, $"Präferenz bereits im Profil gespeichert: \"{clean}\"");
+
+                existingLines.Insert(0, $"- {clean}");
+                if (existingLines.Count > maxEntries)
+                    existingLines = existingLines.Take(maxEntries).ToList();
+
+                cfg.UserKnowledge = string.Join(Environment.NewLine, existingLines);
+                WriteJson(ConfigPath, cfg);
+            }
+            OnConfigChanged?.Invoke();
+            return (true, $"Dauerhaft im Profil gemerkt: \"{clean}\"");
+        }
 
         // --- Device Profile ---
         public static DeviceProfileData? LoadDeviceProfile() => ReadJson<DeviceProfileData?>(DevicePath, () => null);
@@ -320,7 +362,7 @@ namespace AuraWindows.Core
             {
                 TimestampMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 Goal = goal.Length > 180 ? goal[..180] : goal,
-                Summary = summary.Length > 420 ? summary[..420] : summary,
+                Summary = summary.Length > 600 ? summary[..600] : summary,
                 AppName = appName,
                 Entities = entities.Take(8).ToList()
             });
@@ -403,7 +445,7 @@ namespace AuraWindows.Core
                 var target = list.LastOrDefault(r => r.Id == _activeRunId);
                 if (target != null)
                 {
-                    string sum = summary.Length > 320 ? summary[..320] : summary;
+                    string sum = summary.Length > 600 ? summary[..600] : summary;
                     target.Status = status;
                     target.Summary = sum;
                     target.Entries.Add($"[{DateTime.Now:HH:mm:ss}] [ENDE] Status={status} | {sum}");

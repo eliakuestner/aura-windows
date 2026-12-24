@@ -94,6 +94,7 @@ namespace AuraWindows.Models
         public string WindowTitle { get; set; } = "";
         public System.Drawing.Rectangle MonitorBounds { get; set; }
         public string ScreenText { get; set; } = "";
+        public string MediaStatus { get; set; } = "PAUSIERT";
         public List<UiElementInfo> Elements { get; set; } = new();
         public List<OpenWindowInfo> OpenWindows { get; set; } = new();
         public string? ScreenshotBase64 { get; set; }

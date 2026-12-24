@@ -17,6 +17,8 @@ namespace AuraWindows.Core
         void OnVisualClick(int screenX, int screenY);
         Task<bool> AskConfirmAsync(string prompt);
         Task<bool> AskContinueAsync(string prompt);
+        Task<string?> AskUserAsync(string question);
+        Task<bool> HandoverAsync(string instruction);
     }
 
     public sealed class AgentEngine
@@ -24,7 +26,7 @@ namespace AuraWindows.Core
         private sealed record PreviousRunContext(string Goal, string Summary, List<string> Notes);
 
         private static readonly Regex SensitiveRe = new(
-            @"\b(löschen|delete|remove|entfernen|kaufen|buy|bestellen|order|bezahlen|pay|senden|send|absenden|formatieren|deinstallieren|uninstall)\b",
+            @"\b(löschen|delete|remove|entfernen|kaufen|buy|bestellen|order|bezahlen|pay|senden|send|absenden|formatieren|deinstallieren|uninstall|reservier\w*|buch(?:en|t|e)?|book|reserve)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex CompletionBtnRe = new(
@@ -119,7 +121,6 @@ namespace AuraWindows.Core
             {
                 _ui.OnHudUpdate(true, _currentRound, _currentMaxRounds, "Pausiert – Zwischenruf eingeben oder fortsetzen", "user_paused");
                 await gate.Task.WaitAsync(ct);
-                // Re-focus last external window when resuming
                 if (_scanner.LastExternalHwnd != IntPtr.Zero && NativeMethods.IsWindow(_scanner.LastExternalHwnd))
                 {
                     NativeMethods.SetForegroundWindow(_scanner.LastExternalHwnd);
@@ -178,6 +179,66 @@ namespace AuraWindows.Core
                 _ui.OnHudUpdate(false, 0, 0, "", "idle");
                 _ui.OnToast("Gestoppt.", "info");
             }
+        }
+
+        // 5%-Coordinate Grid Quantization + ID Normalization for robust loop & ping-pong detection
+        private static int Quantize5(double normVal) => (int)Math.Round(Math.Clamp(normVal, 0.0, 1.0) * 20.0) * 5;
+
+        private static double NormalizeCoordForSig(double raw, int origin, int dim)
+        {
+            if (raw >= 0.0 && raw <= 1.0) return raw;
+            if (raw > 1.0 && raw <= 1000.0) return raw / 1000.0;
+            return (raw - origin) / Math.Max(1.0, dim);
+        }
+
+        private static string BuildNormalizedActionSignature(List<AgentAction> actions, ScreenSnapshot snap)
+        {
+            var parts = new List<string>(actions.Count);
+            foreach (var a in actions)
+            {
+                string actName = a.Action;
+                if (actName is "click" or "double_click" or "right_click" or "click_at")
+                {
+                    string normKind = actName == "click_at" ? "click" : actName;
+                    UiElementInfo? el = a.Id.HasValue ? snap.Elements.FirstOrDefault(e => e.Id == a.Id.Value) : null;
+                    if (el != null)
+                    {
+                        int qx = Quantize5(el.CenterXNorm);
+                        int qy = Quantize5(el.CenterYNorm);
+                        string lbl = el.Label.Trim().ToLowerInvariant();
+                        parts.Add($"{normKind}:@{qx},{qy}:{lbl}");
+                    }
+                    else if (a.X.HasValue && a.Y.HasValue)
+                    {
+                        int qx = Quantize5(NormalizeCoordForSig(a.X.Value, snap.MonitorBounds.Left, snap.MonitorBounds.Width));
+                        int qy = Quantize5(NormalizeCoordForSig(a.Y.Value, snap.MonitorBounds.Top, snap.MonitorBounds.Height));
+                        parts.Add($"{normKind}:@{qx},{qy}:{a.Text.Trim().ToLowerInvariant()}");
+                    }
+                    else
+                    {
+                        parts.Add($"{normKind}:{a.Text.Trim().ToLowerInvariant()}");
+                    }
+                }
+                else if (actName == "drag")
+                {
+                    int qx1 = Quantize5(NormalizeCoordForSig(a.X ?? 0.3, snap.MonitorBounds.Left, snap.MonitorBounds.Width));
+                    int qy1 = Quantize5(NormalizeCoordForSig(a.Y ?? 0.5, snap.MonitorBounds.Top, snap.MonitorBounds.Height));
+                    int qx2 = Quantize5(NormalizeCoordForSig(a.X2 ?? 0.7, snap.MonitorBounds.Left, snap.MonitorBounds.Width));
+                    int qy2 = Quantize5(NormalizeCoordForSig(a.Y2 ?? 0.5, snap.MonitorBounds.Top, snap.MonitorBounds.Height));
+                    parts.Add($"drag:{qx1},{qy1}->{qx2},{qy2}");
+                }
+                else if (actName == "type")
+                {
+                    UiElementInfo? el = a.Id.HasValue ? snap.Elements.FirstOrDefault(e => e.Id == a.Id.Value) : null;
+                    string target = el != null ? el.Label.Trim().ToLowerInvariant() : "focus";
+                    parts.Add($"type:{target}:{a.Text.Trim().ToLowerInvariant()}:{(a.Submit ? "1" : "0")}");
+                }
+                else
+                {
+                    parts.Add($"{actName}:{a.Text.Trim().ToLowerInvariant()}:{a.Query.Trim().ToLowerInvariant()}:{a.Path.Trim().ToLowerInvariant()}:{a.Target.Trim().ToLowerInvariant()}:{a.Command.Trim().ToLowerInvariant()}:{a.Direction.Trim().ToLowerInvariant()}");
+                }
+            }
+            return string.Join("|", parts);
         }
 
         private async Task RunLoopAsync(string rawGoal, AuraConfig cfg, PreviousRunContext? prevCtx, bool isFollowUp, CancellationToken ct)
@@ -265,7 +326,7 @@ namespace AuraWindows.Core
                     }
                     forceVisionNext = false;
 
-                    AuraStorage.DebugLog($"R{round}", $"App={snap.ProcessName} (\"{snap.WindowTitle}\") | Elem={snap.Elements.Count} | Vision={snap.ScreenshotBase64 != null}");
+                    AuraStorage.DebugLog($"R{round}", $"App={snap.ProcessName} (\"{snap.WindowTitle}\") | Elem={snap.Elements.Count} | Medien={snap.MediaStatus} | Vision={snap.ScreenshotBase64 != null}");
 
                     string phase = escalateNext ? "escalate" : (completionGuardRejects > 0 ? "verifying" : (round == 1 ? "thinking" : "acting"));
                     escalateNext = false;
@@ -280,12 +341,11 @@ namespace AuraWindows.Core
                         },
                         ct);
 
-                    // If user paused while Gemini was thinking, wait here before executing any action!
                     if (await WaitIfPausedOrDrainInterjectionsAsync(history, ct))
                     {
                         forceVisionNext = true;
                         stuckStreak = 0;
-                        continue; // Re-plan immediately with the user's Zwischenruf!
+                        continue;
                     }
 
                     if (plan.Count == 0 && response.Plan.Count > 0) plan.AddRange(response.Plan.Take(6));
@@ -310,7 +370,7 @@ namespace AuraWindows.Core
 
                     if (actions.Count > 0)
                     {
-                        string sig = string.Join("|", actions.Select(a => $"{a.Action}:{a.Id}:{a.Text}:{a.Query}:{a.Path}:{a.Target}:{a.Command}:{a.X}:{a.Y}"));
+                        string sig = BuildNormalizedActionSignature(actions, snap);
                         bool isDirectRepeat = recentSigs.LastOrDefault() == sig;
                         bool isPingPong = recentSigs.Count >= 2 && recentSigs[^2] == sig;
                         int repeatsInWindow = recentSigs.TakeLast(6).Count(s => s == sig);
@@ -320,7 +380,7 @@ namespace AuraWindows.Core
                             stuckStreak++;
                             lastFailureReason = isPingPong ? "Ping-Pong-Schleife erkannt" : "Aktion wiederholt sich ohne Fortschritt";
                             AuraStorage.DebugLog("LOOP", $"{lastFailureReason} ({stuckStreak}/3): {sig}");
-                            history.Add($"LOOP_HINWEIS: {lastFailureReason} ({stuckStreak}/3). Wähle eine völlig andere Strategie!");
+                            history.Add($"LOOP_HINWEIS: {lastFailureReason} ({stuckStreak}/3, 5%-Raster). Wähle eine völlig andere Strategie!");
                             escalateNext = true;
                             forceVisionNext = true;
                         }
@@ -328,8 +388,10 @@ namespace AuraWindows.Core
                         if (recentSigs.Count > 10) recentSigs.RemoveAt(0);
 
                         bool anyProgress = false;
+                        bool anyActionFailed = false;
+                        bool hasSubstantiveAction = false;
                         bool anyToolNeedsFollowUp = false;
-                        bool interruptedByZwischenruf = false;
+                        bool interruptedByUserInput = false;
 
                         foreach (var act in actions)
                         {
@@ -338,10 +400,75 @@ namespace AuraWindows.Core
                             {
                                 forceVisionNext = true;
                                 stuckStreak = 0;
-                                interruptedByZwischenruf = true;
+                                interruptedByUserInput = true;
                                 break;
                             }
 
+                            if (act.Action is not ("scroll" or "wait"))
+                                hasSubstantiveAction = true;
+
+                            // --- HUMAN-IN-THE-LOOP & PREFERENCE MEMORY ---
+                            if (act.Action == "ask_user")
+                            {
+                                string q = string.IsNullOrWhiteSpace(act.Text) ? "Wie soll ich weitermachen?" : act.Text.Trim();
+                                AuraStorage.DebugLog("ASK_USER", $"Frage: \"{q}\"");
+                                _ui.OnHudUpdate(true, round, maxRounds, q, "ask_user");
+                                string? answer = await _ui.AskUserAsync(q);
+                                if (answer == null || ct.IsCancellationRequested)
+                                {
+                                    Stop(silent: false);
+                                    return;
+                                }
+                                AuraStorage.DebugLog("ASK_USER", $"Antwort: \"{answer}\"");
+                                history.Add($"NUTZER-ANTWORT auf Rückfrage (\"{q}\"): \"{answer}\"");
+                                anyProgress = true;
+                                anyToolNeedsFollowUp = true;
+                                forceVisionNext = true;
+                                stuckStreak = 0;
+                                interruptedByUserInput = true;
+                                if (_scanner.LastExternalHwnd != IntPtr.Zero && NativeMethods.IsWindow(_scanner.LastExternalHwnd))
+                                {
+                                    NativeMethods.SetForegroundWindow(_scanner.LastExternalHwnd);
+                                    await Task.Delay(150, ct);
+                                }
+                                break;
+                            }
+
+                            if (act.Action == "handover")
+                            {
+                                string instr = string.IsNullOrWhiteSpace(act.Text)
+                                    ? "Bitte führe den manuellen Schritt aus (Login/Captcha/Bestätigung) und klicke dann auf Weiter."
+                                    : act.Text.Trim();
+                                AuraStorage.DebugLog("HANDOVER", instr);
+                                _ui.OnHudUpdate(true, round, maxRounds, instr, "handover");
+                                bool resumed = await _ui.HandoverAsync(instr);
+                                if (!resumed || ct.IsCancellationRequested)
+                                {
+                                    Stop(silent: false);
+                                    return;
+                                }
+                                AuraStorage.DebugLog("HANDOVER", "Nutzer hat auf Weiter geklickt.");
+                                history.Add($"HANDOVER ABGESCHLOSSEN: Nutzer hat manuelle Aktion (\"{instr}\") ausgeführt. Prüfe jetzt den neuen Bildschirmzustand.");
+                                anyProgress = true;
+                                anyToolNeedsFollowUp = true;
+                                forceVisionNext = true;
+                                stuckStreak = 0;
+                                interruptedByUserInput = true;
+                                await Task.Delay(250, ct);
+                                break;
+                            }
+
+                            if (act.Action == "remember_preference")
+                            {
+                                var (added, detail) = AuraStorage.RememberPreference(act.Text);
+                                AuraStorage.DebugLog("PREF", detail);
+                                history.Add(detail);
+                                if (added) anyProgress = true;
+                                else anyActionFailed = true;
+                                continue;
+                            }
+
+                            // --- STAGE 1: NATIVE WINDOWS TOOLS ---
                             ToolExecutionResult? toolRes = null;
                             switch (act.Action)
                             {
@@ -413,12 +540,14 @@ namespace AuraWindows.Core
                                 }
                                 else
                                 {
+                                    anyActionFailed = true;
                                     lastFailureReason = $"Tool '{act.Action}' fehlgeschlagen";
                                 }
                                 await Task.Delay(toolRes.DelayAfterMs, ct);
                                 continue;
                             }
 
+                            // --- STAGE 2 & 3: UI AUTOMATION + WIN32 INPUT ---
                             switch (act.Action)
                             {
                                 case "click":
@@ -443,6 +572,7 @@ namespace AuraWindows.Core
                                         AuraStorage.DebugLog("CLICK", detail);
                                         history.Add(detail);
                                         if (ok) { anyProgress = true; lastActionWasUnsentType = false; }
+                                        else { anyActionFailed = true; }
                                     }
                                     else if (act.X.HasValue && act.Y.HasValue)
                                     {
@@ -457,6 +587,7 @@ namespace AuraWindows.Core
                                     }
                                     else
                                     {
+                                        anyActionFailed = true;
                                         lastFailureReason = $"Element \"{act.Text}\" nicht gefunden";
                                         AuraStorage.DebugLog("CLICK", $"FEHLER: id={act.Id}, text=\"{act.Text}\" nicht gefunden!");
                                         history.Add($"FEHLER: Element id={act.Id} (\"{act.Text}\") nicht gefunden. Nutze gültige ID oder click_at!");
@@ -492,13 +623,18 @@ namespace AuraWindows.Core
                                 case "type":
                                 {
                                     var el = act.Id.HasValue ? _scanner.GetElement(act.Id.Value) : null;
+                                    bool isComboBox = el != null && el.ControlType.Equals("ComboBox", StringComparison.OrdinalIgnoreCase);
                                     var (ok, detail) = await _scanner.TypeIntoElementAsync(el, act.Text, act.Submit);
                                     AuraStorage.DebugLog("TYPE", detail);
                                     history.Add(detail);
                                     if (ok)
                                     {
                                         anyProgress = true;
-                                        lastActionWasUnsentType = !act.Submit;
+                                        lastActionWasUnsentType = !act.Submit && !isComboBox;
+                                    }
+                                    else
+                                    {
+                                        anyActionFailed = true;
                                     }
                                     break;
                                 }
@@ -512,6 +648,7 @@ namespace AuraWindows.Core
                                     AuraStorage.DebugLog("HOTKEY", $"{combo} -> {ok}");
                                     history.Add($"hotkey {combo} -> {(ok ? "ok" : "fail")}");
                                     if (ok) { anyProgress = true; lastActionWasUnsentType = false; }
+                                    else { anyActionFailed = true; }
                                     break;
                                 }
 
@@ -532,21 +669,33 @@ namespace AuraWindows.Core
                             await Task.Delay(260, ct);
                         }
 
-                        if (interruptedByZwischenruf) continue;
+                        if (interruptedByUserInput) continue;
 
-                        if (anyProgress) stuckStreak = 0;
+                        if (anyProgress && !anyActionFailed) stuckStreak = 0;
                         else { stuckStreak++; forceVisionNext = true; }
 
-                        if (response.Done && anyProgress && !anyToolNeedsFollowUp && !lastActionWasUnsentType)
+                        if (response.Done)
                         {
-                            string msg = string.IsNullOrWhiteSpace(response.Summary) ? "Auftrag erledigt." : response.Summary;
-                            _lastRunContext = new PreviousRunContext(rawGoal, msg, new List<string>(notes));
-                            AuraStorage.SaveSessionMemory(rawGoal, msg, snap.ProcessName, response.Entities);
-                            finishedCleanly = true;
-                            AuraStorage.DebugFinishRun("Erledigt", msg);
-                            _ui.OnHudUpdate(false, round, maxRounds, "", "idle");
-                            _ui.OnResult(msg, cfg.TtsEnabled);
-                            return;
+                            if (anyProgress && !anyActionFailed && hasSubstantiveAction && !anyToolNeedsFollowUp && !lastActionWasUnsentType)
+                            {
+                                string msg = string.IsNullOrWhiteSpace(response.Summary) ? "Auftrag erledigt." : response.Summary;
+                                _lastRunContext = new PreviousRunContext(rawGoal, msg, new List<string>(notes));
+                                AuraStorage.SaveSessionMemory(rawGoal, msg, snap.ProcessName, response.Entities);
+                                finishedCleanly = true;
+                                AuraStorage.DebugFinishRun("Erledigt", msg);
+                                _ui.OnHudUpdate(false, round, maxRounds, "", "idle");
+                                _ui.OnResult(msg, cfg.TtsEnabled);
+                                return;
+                            }
+                            else
+                            {
+                                string blockReason = anyActionFailed
+                                    ? "mindestens eine Aktion im Batch fehlgeschlagen ist"
+                                    : (!hasSubstantiveAction ? "reines Scrollen/Warten die Aufgabe nicht abschließt" : "noch ein Folgeschritt/Absenden aussteht");
+                                AuraStorage.DebugLog("GUARD", $"Smart-Done blockiert ({blockReason}).");
+                                history.Add($"SYSTEM_GUARD: done:true wurde blockiert, weil {blockReason}. Prüfe den aktuellen Bildschirm und korrigiere den Schritt.");
+                                forceVisionNext = true;
+                            }
                         }
 
                         await Task.Delay(220, ct);

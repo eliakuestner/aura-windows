@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -21,6 +23,7 @@ namespace AuraWindows.UI
             _onConfigSaved = onConfigSaved;
             _onOpenPrompt = onOpenPrompt;
             AuraStorage.OnDebugReportsChanged += HandleDebugReportsChanged;
+            AuraStorage.OnConfigChanged += HandleConfigChanged;
         }
 
         private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -33,11 +36,21 @@ namespace AuraWindows.UI
         private void Window_Closed(object? sender, EventArgs e)
         {
             AuraStorage.OnDebugReportsChanged -= HandleDebugReportsChanged;
+            AuraStorage.OnConfigChanged -= HandleConfigChanged;
         }
 
         private void HandleDebugReportsChanged()
         {
             Dispatcher.BeginInvoke(RefreshDebugReports);
+        }
+
+        private void HandleConfigChanged()
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                var cfg = AuraStorage.LoadConfig();
+                if (!CfgKnowledge.IsFocused) CfgKnowledge.Text = cfg.UserKnowledge;
+            });
         }
 
         private void LoadUiFromConfig()
@@ -219,7 +232,6 @@ namespace AuraWindows.UI
                 {
                     Content = "Bericht kopieren",
                     Height = 30,
-                    Margin = new Thickness(0, 8, 0, 0),
                     Background = new SolidColorBrush(Color.FromRgb(34, 34, 42)),
                     Foreground = new SolidColorBrush(Color.FromRgb(228, 228, 231)),
                     BorderThickness = new Thickness(0),
@@ -230,6 +242,43 @@ namespace AuraWindows.UI
                     try { Clipboard.SetText(AuraStorage.FormatReportAsText(r)); } catch { }
                     copyBtn.Content = "✓ Kopiert";
                 };
+
+                var exportBtn = new Button
+                {
+                    Content = "Exportieren (.txt)",
+                    Height = 30,
+                    Background = new SolidColorBrush(Color.FromRgb(34, 34, 42)),
+                    Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252)),
+                    BorderThickness = new Thickness(0),
+                    Cursor = System.Windows.Input.Cursors.Hand
+                };
+                exportBtn.Click += (_, _) =>
+                {
+                    var dlg = new Microsoft.Win32.SaveFileDialog
+                    {
+                        Title = "AURA Debug-Bericht exportieren",
+                        Filter = "Textdatei (*.txt)|*.txt",
+                        FileName = $"aura-debug-{r.Id}.txt"
+                    };
+                    if (dlg.ShowDialog(this) == true)
+                    {
+                        try
+                        {
+                            File.WriteAllText(dlg.FileName, AuraStorage.FormatReportAsText(r), Encoding.UTF8);
+                            exportBtn.Content = "✓ Gespeichert";
+                        }
+                        catch { }
+                    }
+                };
+
+                var btnGrid = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+                btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+                btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                Grid.SetColumn(copyBtn, 0);
+                Grid.SetColumn(exportBtn, 2);
+                btnGrid.Children.Add(copyBtn);
+                btnGrid.Children.Add(exportBtn);
 
                 var contentStack = new StackPanel();
                 if (!string.IsNullOrWhiteSpace(r.Summary))
@@ -244,7 +293,7 @@ namespace AuraWindows.UI
                     });
                 }
                 contentStack.Children.Add(logBox);
-                contentStack.Children.Add(copyBtn);
+                contentStack.Children.Add(btnGrid);
 
                 var headerGrid = new Grid { Width = 430 };
                 headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

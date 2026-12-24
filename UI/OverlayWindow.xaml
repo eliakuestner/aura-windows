@@ -311,6 +311,162 @@
           </StackPanel>
         </Border>
 
+        <!-- HUMAN-IN-THE-LOOP: ASK_USER CARD -->
+        <Border x:Name="AskUserBorder"
+                Visibility="Collapsed"
+                Width="472"
+                Margin="0,6,0,0"
+                Padding="16,12,14,12"
+                CornerRadius="20"
+                Background="#F2141419"
+                BorderBrush="#667DD3FC"
+                BorderThickness="1">
+          <Border.Effect>
+            <DropShadowEffect Color="Black" BlurRadius="30" ShadowDepth="8" Opacity="0.50" />
+          </Border.Effect>
+          <StackPanel>
+            <Grid Margin="0,0,0,8">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Ellipse Width="8" Height="8" Fill="#7DD3FC" Margin="0,0,8,0" />
+                <TextBlock Text="AURA Rückfrage" Foreground="#7DD3FC" FontSize="11.5" FontWeight="SemiBold" />
+              </StackPanel>
+              <Button HorizontalAlignment="Right"
+                      Width="24" Height="24"
+                      Background="#1AFFFFFF"
+                      Foreground="#FCA5A5"
+                      BorderThickness="0"
+                      Content="✕"
+                      FontSize="10.5"
+                      Cursor="Hand"
+                      ToolTip="Abbrechen (Esc)"
+                      Click="BtnAskUserCancel_Click">
+                <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="12" /></Style></Button.Resources>
+              </Button>
+            </Grid>
+            <TextBlock x:Name="AskUserQuestion"
+                       Text="Wie soll ich weitermachen?"
+                       Foreground="#F4F4F5"
+                       FontSize="13"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,10" />
+            <Border Padding="12,4,4,4" CornerRadius="18" Background="#16FFFFFF" BorderBrush="#387DD3FC" BorderThickness="1">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="AskUserInput"
+                         Grid.Column="0"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Foreground="#FAFAFA"
+                         CaretBrush="#7DD3FC"
+                         FontSize="12.8"
+                         VerticalContentAlignment="Center"
+                         Padding="0,4"
+                         KeyDown="AskUserInput_KeyDown" />
+                <TextBlock x:Name="AskUserPlaceholder"
+                           Grid.Column="0"
+                           Text="Antwort eingeben oder einsprechen…"
+                           Foreground="#A1A1AA"
+                           FontSize="12.8"
+                           VerticalAlignment="Center"
+                           IsHitTestVisible="False" />
+                <Button x:Name="BtnAskUserVoice"
+                        Grid.Column="1"
+                        Width="28" Height="28"
+                        Margin="4,0,4,0"
+                        Background="#1AFFFFFF"
+                        Foreground="#E4E4E7"
+                        BorderThickness="0"
+                        Cursor="Hand"
+                        ToolTip="Antwort einsprechen"
+                        Click="BtnAskUserVoice_Click">
+                  <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="14" /></Style></Button.Resources>
+                  <Path Data="M12,2 A3,3 0 0 1 15,5 V11 A3,3 0 0 1 9,11 V5 A3,3 0 0 1 12,2 Z M6,10 A6,6 0 0 0 18,10 M12,16 V20 M9,20 H15"
+                        Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                        StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                        Width="13" Height="13" Stretch="Uniform" />
+                </Button>
+                <Button Grid.Column="2"
+                        Width="28" Height="28"
+                        Background="#7DD3FC"
+                        Foreground="#09090B"
+                        BorderThickness="0"
+                        Content="➤"
+                        FontSize="12"
+                        FontWeight="Bold"
+                        Cursor="Hand"
+                        ToolTip="Antwort senden (Enter)"
+                        Click="BtnAskUserSend_Click">
+                  <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="14" /></Style></Button.Resources>
+                </Button>
+              </Grid>
+            </Border>
+          </StackPanel>
+        </Border>
+
+        <!-- HUMAN-IN-THE-LOOP: HANDOVER PILL (Non-activating so target window stays interactive!) -->
+        <Border x:Name="HandoverBorder"
+                Visibility="Collapsed"
+                MaxWidth="472"
+                Margin="0,6,0,0"
+                Padding="16,11,10,11"
+                CornerRadius="20"
+                Background="#F2141419"
+                BorderBrush="#66FDE047"
+                BorderThickness="1">
+          <Border.Effect>
+            <DropShadowEffect Color="Black" BlurRadius="28" ShadowDepth="8" Opacity="0.50" />
+          </Border.Effect>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+              <TextBlock Text="Du bist dran (Handover)" Foreground="#FDE047" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,2" />
+              <TextBlock x:Name="HandoverText"
+                         Text="Bitte führe den Schritt aus und klicke auf Weiter."
+                         Foreground="#FAFAFA"
+                         FontSize="12.5"
+                         MaxWidth="270"
+                         TextWrapping="Wrap" />
+            </StackPanel>
+            <Button x:Name="BtnHandoverContinue"
+                    Grid.Column="1"
+                    Padding="13,7"
+                    Margin="0,0,6,0"
+                    Background="#FAFAFA"
+                    Foreground="#18181B"
+                    BorderThickness="0"
+                    Content="Weiter"
+                    FontSize="11.5"
+                    FontWeight="SemiBold"
+                    VerticalAlignment="Center"
+                    Cursor="Hand"
+                    Click="BtnHandoverContinue_Click">
+              <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="14" /></Style></Button.Resources>
+            </Button>
+            <Button x:Name="BtnHandoverCancel"
+                    Grid.Column="2"
+                    Padding="11,7"
+                    Background="#24FFFFFF"
+                    Foreground="#E4E4E7"
+                    BorderThickness="0"
+                    Content="Abbrechen"
+                    FontSize="11.5"
+                    FontWeight="SemiBold"
+                    VerticalAlignment="Center"
+                    Cursor="Hand"
+                    Click="BtnHandoverCancel_Click">
+              <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="14" /></Style></Button.Resources>
+            </Button>
+          </Grid>
+        </Border>
+
         <!-- TOAST PILL -->
         <Border x:Name="ToastBorder"
                 Visibility="Collapsed"
