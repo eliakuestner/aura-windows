@@ -33,7 +33,19 @@ namespace AuraWindows.Core
             ["volume_up"] = 0xAF, ["vol_up"] = 0xAF,
             ["media_next"] = 0xB0, ["next"] = 0xB0,
             ["media_prev"] = 0xB1, ["prev"] = 0xB1,
-            ["media_play_pause"] = 0xB3, ["play_pause"] = 0xB3, ["play"] = 0xB3, ["pause"] = 0xB3
+            ["media_play_pause"] = 0xB3, ["play_pause"] = 0xB3, ["play"] = 0xB3, ["pause"] = 0xB3,
+            [","] = 0xBC, ["comma"] = 0xBC, ["komma"] = 0xBC,
+            ["."] = 0xBE, ["period"] = 0xBE, ["dot"] = 0xBE, ["punkt"] = 0xBE,
+            ["-"] = 0xBD, ["minus"] = 0xBD, ["dash"] = 0xBD,
+            ["+"] = 0xBB, ["plus"] = 0xBB, ["="] = 0xBB, ["equals"] = 0xBB,
+            ["/"] = 0xBF, ["slash"] = 0xBF,
+            [";"] = 0xBA, ["semicolon"] = 0xBA,
+            ["["] = 0xDB, ["]"] = 0xDD, ["\\"] = 0xDC, ["'"] = 0xDE, ["`"] = 0xC0,
+            ["insert"] = 0x2D, ["ins"] = 0x2D, ["einfg"] = 0x2D,
+            ["printscreen"] = 0x2C, ["prtsc"] = 0x2C,
+            ["numpad0"] = 0x60, ["numpad1"] = 0x61, ["numpad2"] = 0x62, ["numpad3"] = 0x63,
+            ["numpad4"] = 0x64, ["numpad5"] = 0x65, ["numpad6"] = 0x66, ["numpad7"] = 0x67,
+            ["numpad8"] = 0x68, ["numpad9"] = 0x69
         };
 
         public static Point ResolveScreenPoint(double rawX, double rawY, Rectangle monitorBounds)
@@ -226,7 +238,20 @@ namespace AuraWindows.Core
 
         public static async Task<bool> SendHotkeyAsync(string combo)
         {
-            var parts = combo.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            string normalized = (combo ?? "").Trim();
+            if (string.IsNullOrEmpty(normalized)) return false;
+
+            // Preserve trailing '+' in combos like "Ctrl++" or "Ctrl+Shift++"
+            if (normalized == "+")
+            {
+                normalized = "plus";
+            }
+            else if (normalized.EndsWith("++", StringComparison.Ordinal))
+            {
+                normalized = normalized[..^1] + "plus";
+            }
+
+            var parts = normalized.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (parts.Length == 0) return false;
 
             var vks = new List<ushort>();
@@ -239,6 +264,15 @@ namespace AuraWindows.Core
                 else if (raw.Length == 1 && char.IsLetterOrDigit(raw[0]))
                 {
                     vks.Add((ushort)char.ToUpperInvariant(raw[0]));
+                }
+                else if (raw.Length == 1)
+                {
+                    short vkScan = NativeMethods.VkKeyScanW(raw[0]);
+                    if (vkScan == -1) return false;
+                    ushort vk = (ushort)(vkScan & 0xFF);
+                    byte shiftState = (byte)((vkScan >> 8) & 0xFF);
+                    if ((shiftState & 1) != 0 && !vks.Contains(0x10)) vks.Add(0x10); // Shift
+                    vks.Add(vk);
                 }
                 else
                 {

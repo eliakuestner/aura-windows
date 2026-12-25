@@ -20,10 +20,11 @@ namespace AuraWindows.Core
         };
 
         private static readonly string SystemInstruction = """
-Du bist AURA v1.1, ein schneller, strukturierter Windows-11-Desktop-Agent (3-Stufen-Architektur: Native Windows Tools -> Windows UI Automation -> Smart Vision & Maus/Tastatur).
+Du bist AURA v1.1.1, ein schneller, strukturierter Windows-11-Desktop-Agent (3-Stufen-Architektur: Native Windows Tools -> Windows UI Automation -> Smart Vision & Maus/Tastatur).
 
-1. DIREKTANTWORT BEI REINER WISSENSFRAGE (0 KLICKS!):
-- Wenn der Nutzer eine reine Wissens-, Rechen-, Erklär- oder Übersetzungsfrage stellt, die KEINE PC-Bedienung braucht UND die du sicher selbst beantworten kannst: Antworte SOFORT in Runde 1 mit "done": true, "actions": [] und der klaren Antwort in "summary"!
+1. DIREKTANTWORT BEI REINER WISSENSFRAGE (0 KLICKS — NIEMALS IN GEMINI/CHATGPT-TAB TIPPEN!):
+- Wenn der Nutzer eine reine Wissens-, Erklär-, Anleitungs-, Rechen- oder Übersetzungsfrage stellt (z. B. "Wie kann ich Blender mit Gemini verbinden?"), die KEINE konkrete PC-Aktion verlangt: Antworte SOFORT in Runde 1 mit "done": true, "actions": [] und der vollständigen, klaren Antwort in "summary"!
+- Tippe eine Frage des Nutzers NIEMALS in einen geöffneten Gemini-, ChatGPT- oder Claude-Browser-Tab ab — du BIST selbst die KI! Öffne/bediene einen solchen Tab nur, wenn der Nutzer ausdrücklich sagt, du sollst etwas von diesem sichtbaren Tab ablesen oder umsetzen.
 
 2. STUFE 1 — NATIVE WINDOWS-TOOLS IMMER ZUERST NUTZEN (SCHNELL & ZUVERLÄSSIG):
 - Programm öffnen: {"action":"open_app","text":"Firefox"} (oder "VS Code", "Spotify", "Rechner", "Editor", "Word", "WhatsApp", "Explorer")
@@ -60,6 +61,15 @@ Du bist AURA v1.1, ein schneller, strukturierter Windows-11-Desktop-Agent (3-Stu
 - KEIN DOPPELTES AUSFÜLLEN: Prüfe vor jedem "type" im VERLAUF und in "(Wert: ...)" der UI-Elemente, ob ein Feld bereits den gewünschten Text enthält — bereits korrekt befüllte Felder nicht noch einmal überschreiben!
 - ALLGEMEINWISSEN DIREKT NUTZEN: Für bekanntes Wissen (z. B. Fakten über Städte, Geschichte, allgemeine Themen) öffne NICHT erst den Browser — schreibe die Inhalte direkt!
 - BROWSER-REGEL: Wenn du "open_url" oder "search_web" nutzt, rufe NIEMALS zusätzlich "open_app" für Firefox/Edge auf ("open_url" startet den Browser automatisch).
+- WINDOWS-11-LAYOUT & TITELLEISTE (KRITISCH FÜR KLICKS!):
+  * Die obersten ~2,5–3 % eines maximierten Fensters (y = 0.00 bis 0.025) sind IMMER die Windows-Titelleiste (markiert als [TITELLEISTE]: "System", "Minimieren", "Maximieren", "Schließen").
+  * Klicke NIEMALS auf [TITELLEISTE]-Elemente wie [#4 "System"], wenn du eigentlich ein App-Menü oder einen "System"-Tab IM Programm suchst!
+  * App-Menüleisten (z. B. File, Edit, Render, Window, Help) beginnen erst UNTERHALB der Windows-Titelleiste bei ca. y = 0.032 bis 0.055 (in Vision-Screenshots durch die gelbe Linie "y=0.04" markiert).
+  * KOORDINATEN-FORMAT: Wenn ein Cyan-Raster (0.1–0.9) im Screenshot liegt, lies x und y exakt vom Raster ab und gib IMMER Dezimalzahlen zwischen 0.00 und 1.00 an (z. B. x=0.045, y=0.041) — mische NIEMALS 0.43 und 340!
+- TASTENKOMBINATIONEN ZUERST (STATT BLINDEM PIXEL-KLICKEN!):
+  * Bevor du in Programmen ohne UI-Elemente (wie Blender, Editoren, Kreativ-Apps) mühsam Menüs anklickst, nutze IMMER zuerst die eingebauten Tastenkombinationen per "hotkey"!
+  * BLENDER-PLAYBOOK: "Ctrl+," öffnet direkt Preferences (1 Schritt statt 10 Klicks!) | "F3" öffnet die globale Menüsuche | "F4" öffnet das File-Kontextmenü | "Escape" oder Klick in die Mitte schließt den Splash-Screen | Bei CLI/MCP/Add-on-Setups lies zuerst die Schritte vom Browser-Bildschirm in "save_note" und nutze bevorzugt "run_powershell" / "create_file" für Installationen & Config-Dateien statt Dutzender GUI-Klicks!
+  * STANDARD-SHORTCUTS: "Ctrl+S" (Speichern), "F12" (Speichern unter), "Ctrl+F" (Suchen), "Ctrl+L" / "Alt+D" (Adressleiste in Browser & Explorer), "Ctrl+T" (Neuer Tab), "Ctrl+W" (Tab schließen), "Alt+F4" (Fenster schließen), "Ctrl+Z" (Rückgängig), "Ctrl+Shift+P" (VS Code Command Palette), "Ctrl+," (VS Code & Blender Einstellungen).
 - POWERPOINT-PLAYBOOK: Erstelle bei Präsentationen immer mehrere echte Folien (mindestens 3–4 Folien: Titelfolie + Inhaltsfolien mit Stichpunkten). Neue Folie in PowerPoint mit {"action":"hotkey","text":"Ctrl+M"} anlegen, Text einfügen, und erst am Ende mit Ctrl+S speichern.
 - "thought": Immer genau EINEN kurzen, klaren Satz auf Deutsch über den aktuellen Schritt.
 - "plan": In Runde 1 eine kurze Schrittliste (2–4 Schritte), wenn noch kein Plan existiert.
@@ -136,10 +146,11 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
             foreach (var e in snapshot.Elements)
             {
                 string state = e.Checkable ? (e.Checked ? " [AN]" : " [AUS]") : "";
+                string chrome = e.IsTitleBar ? " [TITELLEISTE]" : "";
                 string flags = (!e.Enabled ? " {disabled}" : "") + (e.Blocked ? " {BLOCKED}" : "");
                 string val = !string.IsNullOrWhiteSpace(e.Value) ? $" (Wert: \"{e.Value}\")" : "";
                 elemSb.AppendLine(FormattableString.Invariant(
-                    $"[{e.Id}] <{e.ControlType}{(e.Editable ? " INPUT" : "")}>{state}{flags} \"{e.Label}\"{val} (x={e.CenterXNorm:0.00}, y={e.CenterYNorm:0.00})"));
+                    $"[{e.Id}] <{e.ControlType}{(e.Editable ? " INPUT" : "")}>{chrome}{state}{flags} \"{e.Label}\"{val} (x={e.CenterXNorm:0.00}, y={e.CenterYNorm:0.00})"));
             }
 
             string userPrompt = $"""
@@ -166,6 +177,7 @@ Prozess: {snapshot.ProcessName}
 Titel: {snapshot.WindowTitle}
 Monitor: {snapshot.MonitorBounds.Width}x{snapshot.MonitorBounds.Height}
 MEDIEN: {snapshot.MediaStatus}
+{(snapshot.HasGridOverlay ? "KOORDINATEN-RASTER IM SCREENSHOT: AKTIV (Cyan 0.1–0.9, gelbe Linie y=0.04 = App-Menüleiste direkt unter Windows-Titelleiste)" : "KOORDINATEN-RASTER: aus (UIA-Elemente vorhanden)")}
 Zwischenablage: {(string.IsNullOrWhiteSpace(clipPreview) ? "(leer)" : clipPreview)}
 
 SICHTBARER TEXT:
@@ -187,18 +199,22 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
             {
                 ct.ThrowIfCancellationRequested();
                 triedThisCall.Add(activeModel);
-                int timeoutMs = activeModel.StartsWith("gemini-4", StringComparison.OrdinalIgnoreCase) ? 30000 : 18000;
+                bool isInteractions = activeModel.StartsWith("gemini-4", StringComparison.OrdinalIgnoreCase);
+                bool isGemma = activeModel.StartsWith("gemma-", StringComparison.OrdinalIgnoreCase);
+                bool isGemini38 = activeModel.StartsWith("gemini-3.8", StringComparison.OrdinalIgnoreCase);
+                bool isGemini3 = activeModel.StartsWith("gemini-3.", StringComparison.OrdinalIgnoreCase);
+
+                int timeoutMs = isInteractions ? 42000 : (isGemma ? 28000 : (isGemini38 ? 26000 : 20000));
                 using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 reqCts.CancelAfter(timeoutMs);
 
                 try
                 {
                     AuraStorage.RecordModelCall(activeModel);
-                    bool isInteractions = activeModel.StartsWith("gemini-4", StringComparison.OrdinalIgnoreCase);
-                    bool isGemma = activeModel.StartsWith("gemma-", StringComparison.OrdinalIgnoreCase);
-                    bool omitTemperature = activeModel.StartsWith("gemini-3.5", StringComparison.OrdinalIgnoreCase)
+                    bool omitTemperature = isGemma
+                        || activeModel.StartsWith("gemini-3.5", StringComparison.OrdinalIgnoreCase)
                         || activeModel.StartsWith("gemini-3.6", StringComparison.OrdinalIgnoreCase)
-                        || activeModel.StartsWith("gemini-3.8", StringComparison.OrdinalIgnoreCase);
+                        || isGemini38;
 
                     HttpRequestMessage req;
                     if (isInteractions)
@@ -206,7 +222,8 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
                         var body = new JsonObject
                         {
                             ["model"] = activeModel,
-                            ["input"] = $"{SystemInstruction}\n\n{userPrompt}"
+                            ["input"] = $"{SystemInstruction}\n\n{userPrompt}",
+                            ["generation_config"] = new JsonObject { ["thinking_level"] = "low" }
                         };
                         req = new HttpRequestMessage(HttpMethod.Post, "https://generativelanguage.googleapis.com/v1beta/interactions")
                         {
@@ -237,6 +254,13 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
                         var genCfg = new JsonObject();
                         if (!omitTemperature) genCfg["temperature"] = 0.15;
                         if (!isGemma) genCfg["responseMimeType"] = "application/json";
+
+                        // CRITICAL: gemini-3.8-flash defaults to MEDIUM thinking (causes 18s timeouts!).
+                        // Force LOW thinking on 3.8-flash (fast + sharp) and on flash-lite during vision_only/escalate.
+                        if (isGemini38 || (isGemini3 && (phase == "vision_only" || phase == "escalate")))
+                        {
+                            genCfg["thinkingConfig"] = new JsonObject { ["thinkingLevel"] = "LOW" };
+                        }
 
                         var body = new JsonObject
                         {
@@ -345,7 +369,7 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
                 return (false, "");
 
             string audioBase64 = Convert.ToBase64String(wavBytes);
-            string[] audioModels = { "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.5-flash-lite" };
+            string[] audioModels = { "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash" };
             string lastErr = "Transkription fehlgeschlagen.";
 
             foreach (string model in audioModels)
@@ -394,6 +418,13 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
                     }
                 };
 
+                if (model.StartsWith("gemini-3.8", StringComparison.OrdinalIgnoreCase))
+                {
+                    body["generationConfig"] = new JsonObject
+                    {
+                        ["thinkingConfig"] = new JsonObject { ["thinkingLevel"] = "LOW" }
+                    };
+                }
                 using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
                 {
                     Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
@@ -491,11 +522,18 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
             {
                 if (root.TryGetProperty("outputs", out var outputs) && outputs.ValueKind == JsonValueKind.Array)
                 {
+                    string fallback = "";
                     foreach (var o in outputs.EnumerateArray())
                     {
+                        bool isThought = o.TryGetProperty("type", out var tp) && tp.ValueKind == JsonValueKind.String && tp.GetString() == "thought";
                         if (o.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
-                            return t.GetString() ?? "";
+                        {
+                            string s = t.GetString() ?? "";
+                            if (!isThought && !string.IsNullOrWhiteSpace(s)) return s;
+                            if (string.IsNullOrWhiteSpace(fallback)) fallback = s;
+                        }
                     }
+                    if (!string.IsNullOrWhiteSpace(fallback)) return fallback;
                 }
                 if (root.TryGetProperty("output_text", out var ot) && ot.ValueKind == JsonValueKind.String)
                     return ot.GetString() ?? "";
@@ -503,11 +541,25 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
             }
             else
             {
-                if (root.TryGetProperty("candidates", out var cands) && cands.GetArrayLength() > 0)
+                if (root.TryGetProperty("candidates", out var cands) && cands.ValueKind == JsonValueKind.Array && cands.GetArrayLength() > 0)
                 {
-                    var parts = cands[0].GetProperty("content").GetProperty("parts");
-                    if (parts.GetArrayLength() > 0 && parts[0].TryGetProperty("text", out var t))
-                        return t.GetString() ?? "";
+                    var cand = cands[0];
+                    if (cand.TryGetProperty("content", out var content) && content.TryGetProperty("parts", out var parts) && parts.ValueKind == JsonValueKind.Array)
+                    {
+                        var answerSb = new StringBuilder();
+                        var fallbackSb = new StringBuilder();
+                        foreach (var p in parts.EnumerateArray())
+                        {
+                            if (!p.TryGetProperty("text", out var t) || t.ValueKind != JsonValueKind.String) continue;
+                            string piece = t.GetString() ?? "";
+                            if (string.IsNullOrEmpty(piece)) continue;
+                            bool isThought = p.TryGetProperty("thought", out var th) && th.ValueKind == JsonValueKind.True;
+                            if (isThought) fallbackSb.Append(piece);
+                            else answerSb.Append(piece);
+                        }
+                        if (answerSb.Length > 0) return answerSb.ToString();
+                        if (fallbackSb.Length > 0) return fallbackSb.ToString();
+                    }
                 }
                 return "";
             }

@@ -36,7 +36,7 @@
         </Ellipse>
         <StackPanel>
           <TextBlock Text="AURA" FontSize="15.5" FontWeight="Bold" Foreground="#FAFAFA" />
-          <TextBlock Text="v1.1.0 · Native Windows 11 Agent · Alt+A" FontSize="11" Foreground="#71717A" />
+          <TextBlock Text="v1.1.1 · Native Windows 11 Agent · Alt+A" FontSize="11" Foreground="#71717A" />
         </StackPanel>
       </StackPanel>
       <Button HorizontalAlignment="Right"
@@ -110,7 +110,7 @@
         <!-- Toggle Switches Card -->
         <Border Background="#17171B" CornerRadius="14" Padding="15" BorderBrush="#26262E" BorderThickness="1" Margin="0,0,0,12">
           <StackPanel>
-            <CheckBox x:Name="CfgAutoRoute" Style="{StaticResource AuraCheckBox}" Content="Smart Auto-Routing (3.1-Lite → 3.8-Flash + Cooldown)" Margin="0,0,0,11" IsChecked="True" />
+            <CheckBox x:Name="CfgAutoRoute" Style="{StaticResource AuraCheckBox}" Content="Smart Auto-Routing (3.1L/3.5L + 3.8-Flash Vision + Cooldown)" Margin="0,0,0,11" IsChecked="True" />
             <CheckBox x:Name="CfgVision" Style="{StaticResource AuraCheckBox}" Content="Smarte Vision-Screenshots (aktiver Monitor)" Margin="0,0,0,11" IsChecked="True" />
             <CheckBox x:Name="CfgSafety" Style="{StaticResource AuraCheckBox}" Content="Safety-Guard (Bestätigung bei Löschen, Kaufen, PowerShell)" Margin="0,0,0,11" IsChecked="True" />
             <CheckBox x:Name="CfgScreenEffects" Style="{StaticResource AuraCheckBox}" Content="Wabernder Bildschirmeffekt &amp; Randleuchten" Margin="0,0,0,11" IsChecked="True" />

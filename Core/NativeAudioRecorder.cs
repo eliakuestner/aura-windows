@@ -88,7 +88,7 @@ namespace AuraWindows.Core
         /// silence is detected after speech (~1.6s), or maxDurationMs expires.
         /// Returns a complete RIFF/WAVE byte array, or null if nothing was recorded.
         /// </summary>
-        public Task<byte[]?> RecordWavAsync(int maxDurationMs = 22000, int silenceTimeoutMs = 1650, int initialNoSpeechTimeoutMs = 7500)
+        public Task<byte[]?> RecordWavAsync(int maxDurationMs = 35000, int silenceTimeoutMs = 2700, int initialNoSpeechTimeoutMs = 8500)
         {
             StopEarly();
             _stopCts = new CancellationTokenSource();

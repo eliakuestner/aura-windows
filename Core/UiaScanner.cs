@@ -17,6 +17,12 @@ namespace AuraWindows.Core
         private readonly Dictionary<string, int> _blockedSignatures = new(StringComparer.OrdinalIgnoreCase);
         private static readonly int CurrentPid = Environment.ProcessId;
 
+        private static readonly HashSet<string> TitleBarLabels = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "System", "Minimieren", "Maximieren", "Wiederherstellen", "Schließen", "Schliessen",
+            "Minimize", "Maximize", "Restore", "Close"
+        };
+
         private static readonly HashSet<ControlType> InteractiveTypes = new()
         {
             ControlType.Button,
@@ -98,7 +104,7 @@ namespace AuraWindows.Core
             return windows;
         }
 
-        public ScreenSnapshot CaptureSnapshot(int currentRound, bool captureScreenshot)
+        public ScreenSnapshot CaptureSnapshot(int currentRound, bool captureScreenshot, bool forceGrid = false)
         {
             _elementMap.Clear();
             TrackForegroundWindow();
@@ -199,6 +205,7 @@ namespace AuraWindows.Core
                                         }
 
                                         bool blocked = _blockedSignatures.TryGetValue(label, out int until) && until >= currentRound;
+                                        bool isTitleBar = (cy - monBounds.Top) <= 44.0 && TitleBarLabels.Contains(label);
                                         int id = nextId++;
                                         var info = new UiElementInfo
                                         {
@@ -212,6 +219,7 @@ namespace AuraWindows.Core
                                             Checked = isChecked,
                                             Enabled = cur.IsEnabled,
                                             Blocked = blocked,
+                                            IsTitleBar = isTitleBar,
                                             Bounds = rect,
                                             CenterXNorm = cxNorm,
                                             CenterYNorm = cyNorm,
@@ -241,7 +249,9 @@ namespace AuraWindows.Core
                 catch { }
             }
 
-            string? screenshot = captureScreenshot ? ScreenCapture.CaptureMonitorBase64(monBounds) : null;
+            int nonTitleBarCount = elements.Count(e => !e.IsTitleBar);
+            bool drawGrid = captureScreenshot && (forceGrid || nonTitleBarCount < 8);
+            string? screenshot = captureScreenshot ? ScreenCapture.CaptureMonitorBase64(monBounds, drawGrid: drawGrid) : null;
 
             return new ScreenSnapshot
             {
@@ -255,7 +265,8 @@ namespace AuraWindows.Core
                     : string.Join(" · ", textSnippets.Distinct()),
                 Elements = elements,
                 OpenWindows = GetOpenWindows(10),
-                ScreenshotBase64 = screenshot
+                ScreenshotBase64 = screenshot,
+                HasGridOverlay = drawGrid
             };
         }
 

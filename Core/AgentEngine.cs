@@ -266,6 +266,7 @@ namespace AuraWindows.Core
             bool escalateNext = false;
             var recentSigs = new List<string>();
             int stuckStreak = 0;
+            int consecutiveWaits = 0;
             string lastFailureReason = "";
             string lastThought = "";
             bool finishedCleanly = false;
@@ -318,17 +319,23 @@ namespace AuraWindows.Core
                     _currentThought = displayMsg;
                     _ui.OnHudUpdate(true, round, maxRounds, displayMsg, "thinking");
 
-                    bool shouldCaptureVision = cfg.VisionEnabled && (round == 1 || forceVisionNext || escalateNext);
-                    var snap = _scanner.CaptureSnapshot(round, captureScreenshot: shouldCaptureVision);
-                    if (!shouldCaptureVision && cfg.VisionEnabled && snap.Elements.Count < 6)
+                    bool shouldCaptureVision = cfg.VisionEnabled && (round == 1 || forceVisionNext || escalateNext || stuckStreak > 0);
+                    bool forceGrid = escalateNext || stuckStreak > 0;
+                    var snap = _scanner.CaptureSnapshot(round, captureScreenshot: shouldCaptureVision, forceGrid: forceGrid);
+                    int nonTitleBarCount = snap.Elements.Count(e => !e.IsTitleBar);
+                    if (!shouldCaptureVision && cfg.VisionEnabled && nonTitleBarCount < 8)
                     {
-                        snap.ScreenshotBase64 = ScreenCapture.CaptureMonitorBase64(snap.MonitorBounds);
+                        snap.ScreenshotBase64 = ScreenCapture.CaptureMonitorBase64(snap.MonitorBounds, drawGrid: true);
+                        snap.HasGridOverlay = true;
                     }
                     forceVisionNext = false;
 
-                    AuraStorage.DebugLog($"R{round}", $"App={snap.ProcessName} (\"{snap.WindowTitle}\") | Elem={snap.Elements.Count} | Medien={snap.MediaStatus} | Vision={snap.ScreenshotBase64 != null}");
+                    bool isVisionOnlyApp = nonTitleBarCount < 6;
+                    AuraStorage.DebugLog($"R{round}", $"App={snap.ProcessName} (\"{snap.WindowTitle}\") | Elem={snap.Elements.Count} (App={nonTitleBarCount}) | Medien={snap.MediaStatus} | Vision={snap.ScreenshotBase64 != null}{(snap.HasGridOverlay ? "+Grid" : "")}");
 
-                    string phase = escalateNext ? "escalate" : (completionGuardRejects > 0 ? "verifying" : (round == 1 ? "thinking" : "acting"));
+                    string phase = escalateNext
+                        ? "escalate"
+                        : (isVisionOnlyApp ? "vision_only" : (completionGuardRejects > 0 ? "verifying" : (round == 1 ? "thinking" : "acting")));
                     escalateNext = false;
 
                     var response = await GeminiClient.RequestNextStepAsync(
@@ -370,22 +377,50 @@ namespace AuraWindows.Core
 
                     if (actions.Count > 0)
                     {
-                        string sig = BuildNormalizedActionSignature(actions, snap);
-                        bool isDirectRepeat = recentSigs.LastOrDefault() == sig;
-                        bool isPingPong = recentSigs.Count >= 2 && recentSigs[^2] == sig;
-                        int repeatsInWindow = recentSigs.TakeLast(6).Count(s => s == sig);
-
-                        if (isDirectRepeat || isPingPong || repeatsInWindow >= 2)
+                        bool batchIsOnlyWait = actions.All(a => a.Action == "wait");
+                        bool loopTriggeredThisRound = false;
+                        if (batchIsOnlyWait)
                         {
-                            stuckStreak++;
-                            lastFailureReason = isPingPong ? "Ping-Pong-Schleife erkannt" : "Aktion wiederholt sich ohne Fortschritt";
-                            AuraStorage.DebugLog("LOOP", $"{lastFailureReason} ({stuckStreak}/3): {sig}");
-                            history.Add($"LOOP_HINWEIS: {lastFailureReason} ({stuckStreak}/3, 5%-Raster). Wähle eine völlig andere Strategie!");
-                            escalateNext = true;
-                            forceVisionNext = true;
+                            consecutiveWaits++;
+                            if (consecutiveWaits >= 4)
+                            {
+                                stuckStreak++;
+                                loopTriggeredThisRound = true;
+                                lastFailureReason = "Zu oft gewartet ohne sichtbaren Fortschritt";
+                                AuraStorage.DebugLog("LOOP", $"{lastFailureReason} ({stuckStreak}/3)");
+                                history.Add("LOOP_HINWEIS: 4× gewartet ohne Fortschritt – prüfe den Bildschirm und handle aktiv oder frage den Nutzer.");
+                                forceVisionNext = true;
+                            }
                         }
-                        recentSigs.Add(sig);
-                        if (recentSigs.Count > 10) recentSigs.RemoveAt(0);
+                        else
+                        {
+                            consecutiveWaits = 0;
+                            string sig = BuildNormalizedActionSignature(actions, snap);
+                            bool isDirectRepeat = recentSigs.LastOrDefault() == sig;
+                            bool isPingPong = recentSigs.Count >= 2 && recentSigs[^2] == sig;
+                            int repeatsInWindow = recentSigs.TakeLast(6).Count(s => s == sig);
+
+                            if (isDirectRepeat || isPingPong || repeatsInWindow >= 2)
+                            {
+                                stuckStreak++;
+                                loopTriggeredThisRound = true;
+                                lastFailureReason = isPingPong ? "Ping-Pong-Schleife erkannt" : "Aktion wiederholt sich ohne Fortschritt";
+                                AuraStorage.DebugLog("LOOP", $"{lastFailureReason} ({stuckStreak}/3): {sig}");
+                                history.Add($"LOOP_HINWEIS: {lastFailureReason} ({stuckStreak}/3, 5%-Raster). Wähle eine völlig andere Strategie (Hotkey, anderes Menü oder Tool)!");
+                                if (stuckStreak >= 2) escalateNext = true;
+                                forceVisionNext = true;
+                            }
+                            recentSigs.Add(sig);
+                            if (recentSigs.Count > 10) recentSigs.RemoveAt(0);
+                        }
+
+                        // Capture pre-batch screen fingerprint for real visual-change verification on GUI actions
+                        bool batchHasGuiOnly = actions.Any(a => a.Action is "click" or "click_at" or "double_click" or "right_click" or "drag" or "hotkey" or "shortcut" or "press")
+                            && !actions.Any(a => a.Action is "open_app" or "focus_window" or "open_url" or "search_web" or "open_folder" or "list_files" or "read_file" or "create_file" or "clipboard_write" or "media_control" or "open_settings" or "run_powershell" or "ask_user" or "handover" or "remember_preference");
+                        byte[]? beforeFp = (batchHasGuiOnly && (isVisionOnlyApp || actions.Any(a => a.Action == "click_at")))
+                            ? ScreenCapture.CaptureFingerprint(snap.MonitorBounds)
+                            : null;
+                        IntPtr beforeHwnd = NativeMethods.GetForegroundWindow();
 
                         bool anyProgress = false;
                         bool anyActionFailed = false;
@@ -660,9 +695,9 @@ namespace AuraWindows.Core
                                     break;
 
                                 case "wait":
-                                    await Task.Delay(1200, ct);
-                                    AuraStorage.DebugLog("WAIT", "1200ms");
-                                    history.Add("wait");
+                                    await Task.Delay(2400, ct);
+                                    AuraStorage.DebugLog("WAIT", "2400ms");
+                                    history.Add("wait (2.4s)");
                                     break;
                             }
 
@@ -671,12 +706,41 @@ namespace AuraWindows.Core
 
                         if (interruptedByUserInput) continue;
 
-                        if (anyProgress && !anyActionFailed) stuckStreak = 0;
-                        else { stuckStreak++; forceVisionNext = true; }
+                        bool visualNoOp = false;
+                        if (beforeFp != null && anyProgress && !anyActionFailed)
+                        {
+                            await Task.Delay(180, ct);
+                            IntPtr afterHwnd = NativeMethods.GetForegroundWindow();
+                            byte[]? afterFp = ScreenCapture.CaptureFingerprint(snap.MonitorBounds);
+                            double changeRatio = ScreenCapture.ComputeChangeRatio(beforeFp, afterFp);
+                            if (afterHwnd == beforeHwnd && changeRatio < 0.0035)
+                            {
+                                visualNoOp = true;
+                                lastFailureReason = "Klick/Hotkey bewirkte keine sichtbare Bildschirmänderung";
+                                AuraStorage.DebugLog("NO-OP", $"Keine Bildschirmänderung erkannt (Diff={changeRatio:0.0000})");
+                                history.Add($"NO-OP-WARNUNG: Deine letzte Aktion bewirkte KEINE sichtbare Änderung auf dem Bildschirm (Diff={changeRatio:0.0000})! Klicke nicht erneut auf dieselbe Stelle — nutze einen anderen Hotkey, lies das Cyan-Koordinatenraster (0.1–0.9) neu ab oder nutze PowerShell/Tools.");
+                                forceVisionNext = true;
+                            }
+                        }
+
+                        if (batchIsOnlyWait)
+                        {
+                            // Wait rounds neither reset nor double-increment stuckStreak (handled by consecutiveWaits)
+                        }
+                        else if (anyProgress && !anyActionFailed && !visualNoOp && !loopTriggeredThisRound)
+                        {
+                            stuckStreak = 0;
+                        }
+                        else if (!loopTriggeredThisRound)
+                        {
+                            stuckStreak++;
+                            if (stuckStreak >= 2) escalateNext = true;
+                            forceVisionNext = true;
+                        }
 
                         if (response.Done)
                         {
-                            if (anyProgress && !anyActionFailed && hasSubstantiveAction && !anyToolNeedsFollowUp && !lastActionWasUnsentType)
+                            if (anyProgress && !anyActionFailed && !visualNoOp && hasSubstantiveAction && !anyToolNeedsFollowUp && !lastActionWasUnsentType)
                             {
                                 string msg = string.IsNullOrWhiteSpace(response.Summary) ? "Auftrag erledigt." : response.Summary;
                                 _lastRunContext = new PreviousRunContext(rawGoal, msg, new List<string>(notes));

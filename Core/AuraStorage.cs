@@ -37,28 +37,32 @@ namespace AuraWindows.Core
             ["gemini-4-hydrogen"] = 20
         };
 
-        // Ordered by observed Free-Tier reliability: 3.1-flash-lite is #1, 3.8-flash is #2
+        // Proven ultra-fast UIA pool (1-2s latency): 3.1-flash-lite #1, 3.5-flash-lite #2, 3.8-flash #3
         private static readonly string[] FastPool =
         {
             "gemini-3.1-flash-lite",
+            "gemini-3.5-flash-lite",
             "gemini-3.8-flash"
         };
 
-        private static readonly string[] EscalationPool =
+        // High-accuracy Vision/Escalation pool (all support Vision + fast LOW thinking; no slow image-less Hydrogen!)
+        private static readonly string[] VisionPool =
         {
             "gemini-3.8-flash",
-            "gemma-4-31b-it",
-            "gemini-4-hydrogen"
+            "gemini-3.1-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemma-4-26b-a4b-it",
+            "gemma-4-31b-it"
         };
 
+        // Automatic fallback chain (all fast & vision-capable; gemini-4-hydrogen stays manual-only to prevent 30s freezes)
         private static readonly string[] FallbackChain =
         {
             "gemini-3.1-flash-lite",
+            "gemini-3.5-flash-lite",
             "gemini-3.8-flash",
             "gemma-4-26b-a4b-it",
-            "gemma-4-31b-it",
-            "gemini-3.5-flash-lite",
-            "gemini-4-hydrogen"
+            "gemma-4-31b-it"
         };
 
         private static readonly Dictionary<string, List<long>> ModelCallTimestamps = new(StringComparer.OrdinalIgnoreCase);
@@ -262,18 +266,19 @@ namespace AuraWindows.Core
 
             if (cfg.AutoRouting)
             {
-                if (phase == "escalate")
+                if (phase == "vision_only" || phase == "escalate")
                 {
-                    foreach (string esc in EscalationPool)
+                    foreach (string vm in VisionPool)
                     {
-                        int rpmCap = esc.StartsWith("gemini-4", StringComparison.OrdinalIgnoreCase) ? 4 : 10;
-                        if (IsHealthy(esc, rpmCap)) return esc;
+                        if (IsHealthy(vm, 12)) return vm;
                     }
                 }
 
-                // Strongly prefer gemini-3.1-flash-lite (#1) while healthy and under RPM 10, then 3.8-flash (#2)
-                if (IsHealthy("gemini-3.1-flash-lite", 10)) return "gemini-3.1-flash-lite";
-                var candidates = FastPool.Where(m => IsHealthy(m, 12)).ToList();
+                // For standard UIA turns: strongly prefer ultra-fast 3.1-flash-lite (#1), then 3.5-flash-lite (#2)
+                if (IsHealthy("gemini-3.1-flash-lite", 12)) return "gemini-3.1-flash-lite";
+                if (IsHealthy("gemini-3.5-flash-lite", 12)) return "gemini-3.5-flash-lite";
+
+                var candidates = FastPool.Where(m => IsHealthy(m, 14)).ToList();
                 if (candidates.Count > 0)
                 {
                     candidates.Sort((a, b) => GetRecentRpm(a).CompareTo(GetRecentRpm(b)));

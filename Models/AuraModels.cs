@@ -81,6 +81,7 @@ namespace AuraWindows.Models
         public bool Checked { get; set; }
         public bool Enabled { get; set; } = true;
         public bool Blocked { get; set; }
+        public bool IsTitleBar { get; set; }
         public Rect Bounds { get; set; }
         public double CenterXNorm { get; set; }
         public double CenterYNorm { get; set; }
@@ -98,6 +99,7 @@ namespace AuraWindows.Models
         public List<UiElementInfo> Elements { get; set; } = new();
         public List<OpenWindowInfo> OpenWindows { get; set; } = new();
         public string? ScreenshotBase64 { get; set; }
+        public bool HasGridOverlay { get; set; }
     }
 
     public sealed class AgentAction

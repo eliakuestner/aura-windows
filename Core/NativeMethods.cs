@@ -96,6 +96,9 @@ namespace AuraWindows.Core
         [DllImport("user32.dll")]
         public static extern bool SetCursorPos(int x, int y);
 
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern short VkKeyScanW(char ch);
+
         [DllImport("user32.dll", SetLastError = true)]
         public static extern uint SendInput(uint nInputs, [MarshalAs(UnmanagedType.LPArray), In] INPUT[] pInputs, int cbSize);
 
