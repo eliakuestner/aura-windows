@@ -24,6 +24,7 @@ namespace AuraWindows.UI
             _onOpenPrompt = onOpenPrompt;
             AuraStorage.OnDebugReportsChanged += HandleDebugReportsChanged;
             AuraStorage.OnConfigChanged += HandleConfigChanged;
+            CfgCliModel.TextChanged += (_, _) => CfgCliModelPlaceholder.Visibility = string.IsNullOrEmpty(CfgCliModel.Text) ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -63,6 +64,7 @@ namespace AuraWindows.UI
                 _ => 0
             };
             CfgCliModel.Text = cfg.CliModel ?? "";
+            CfgCliModelPlaceholder.Visibility = string.IsNullOrEmpty(CfgCliModel.Text) ? Visibility.Visible : Visibility.Collapsed;
             CfgCliAutoApprove.IsChecked = cfg.CliAutoApprove;
             CfgFallbackApi.IsChecked = cfg.FallbackToApi;
             CfgApiKey.Password = cfg.ApiKey;

@@ -36,7 +36,7 @@
         </Ellipse>
         <StackPanel>
           <TextBlock Text="AURA" FontSize="15.5" FontWeight="Bold" Foreground="#FAFAFA" />
-          <TextBlock Text="v1.2.0 · Hybrid CLI + Windows 11 Agent · Alt+A" FontSize="11" Foreground="#71717A" />
+          <TextBlock Text="v1.2.1 · Hybrid CLI + Windows 11 Agent · Alt+A" FontSize="11" Foreground="#71717A" />
         </StackPanel>
       </StackPanel>
       <Button HorizontalAlignment="Right"
@@ -98,8 +98,11 @@
 
             <TextBlock x:Name="TxtCliStatus" Text="Prüfe lokale CLIs (agy / gemini)…" Foreground="#7DD3FC" FontSize="11.5" Margin="0,0,0,10" />
 
-            <TextBlock Text="CLI-Modell-Override (optional, leer = CLI-Standard)" Foreground="#A1A1AA" FontSize="11.5" Margin="0,0,0,5" />
-            <TextBox x:Name="CfgCliModel" Height="34" Background="#1D1D22" Foreground="#FAFAFA" CaretBrush="#7DD3FC" BorderBrush="#2A2A32" Padding="10,6" Margin="0,0,0,12" ToolTip="z.B. gemini-4-hydrogen-low für agy oder leer lassen" />
+            <TextBlock Text="CLI-Modell-Override (optional — leer = Standard-Modell der CLI)" Foreground="#A1A1AA" FontSize="11.5" Margin="0,0,0,5" />
+            <Grid Margin="0,0,0,12">
+              <TextBox x:Name="CfgCliModel" Height="34" Background="#1D1D22" Foreground="#FAFAFA" CaretBrush="#7DD3FC" BorderBrush="#2A2A32" Padding="10,6" VerticalContentAlignment="Center" ToolTip="Leer lassen für automatisches CLI-Standardmodell, oder z.B. gemini-4-hydrogen-low eintragen" />
+              <TextBlock x:Name="CfgCliModelPlaceholder" Text="Automatisch (CLI-Standard)" Foreground="#63636E" FontSize="12" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" />
+            </Grid>
 
             <Grid Margin="0,0,0,12">
               <Grid.ColumnDefinitions>

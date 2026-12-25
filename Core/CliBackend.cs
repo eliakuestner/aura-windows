@@ -14,6 +14,8 @@ namespace AuraWindows.Core
 {
     public static class CliBackend
     {
+        private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
         private static readonly string TmpDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "AURA", "tmp"
@@ -21,12 +23,17 @@ namespace AuraWindows.Core
         private static readonly string SchemaPath = Path.Combine(TmpDir, "aura_step_schema.json");
         private static readonly string ScreenImagePath = Path.Combine(TmpDir, "screen.jpg");
         private static readonly string VoiceWavPath = Path.Combine(TmpDir, "voice.wav");
+        private static readonly string TaskFilePath = Path.Combine(TmpDir, "delegated_task.md");
 
         private static readonly SemaphoreSlim AgySessionLock = new(1, 1);
         private static Process? _agySessionProc;
+        private static readonly StringBuilder AgyStderrBuf = new();
         private static string _agySessionModel = "";
+        private static bool _agySessionUsesSchema = true;
         private static int _agySessionTurns;
+        private static bool _schemaWrittenThisRun;
 
+        // Clean strict JSON Schema (no union type arrays, written strictly WITHOUT UTF-8 BOM for Go's json.Unmarshal!)
         private static readonly string StepJsonSchema = """
 {
   "type": "object",
@@ -47,7 +54,7 @@ namespace AuraWindows.Core
         "type": "object",
         "properties": {
           "action": { "type": "string" },
-          "id": { "type": ["integer", "null"] },
+          "id": { "type": "integer" },
           "text": { "type": "string" },
           "query": { "type": "string" },
           "path": { "type": "string" },
@@ -55,10 +62,10 @@ namespace AuraWindows.Core
           "command": { "type": "string" },
           "direction": { "type": "string" },
           "submit": { "type": "boolean" },
-          "x": { "type": ["number", "null"] },
-          "y": { "type": ["number", "null"] },
-          "x2": { "type": ["number", "null"] },
-          "y2": { "type": ["number", "null"] }
+          "x": { "type": "number" },
+          "y": { "type": "number" },
+          "x2": { "type": "number" },
+          "y2": { "type": "number" }
         },
         "required": ["action"]
       }
@@ -74,9 +81,11 @@ namespace AuraWindows.Core
         private static void EnsureTmpAndSchema()
         {
             Directory.CreateDirectory(TmpDir);
-            if (!File.Exists(SchemaPath))
+            if (!_schemaWrittenThisRun || !File.Exists(SchemaPath))
             {
-                File.WriteAllText(SchemaPath, StepJsonSchema, Encoding.UTF8);
+                // Always overwrite once per run WITHOUT BOM so any legacy BOM-file from v1.2.0 is fixed immediately!
+                File.WriteAllText(SchemaPath, StepJsonSchema.Trim(), Utf8NoBom);
+                _schemaWrittenThisRun = true;
             }
         }
 
@@ -107,7 +116,6 @@ namespace AuraWindows.Core
                             .Where(File.Exists)
                             .ToList();
 
-                        // Prefer .exe over .cmd/.bat, and avoid extensionless Unix shims on Windows
                         var exe = lines.FirstOrDefault(l => l.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
                         if (exe != null) return exe;
                         var cmd = lines.FirstOrDefault(l => l.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || l.EndsWith(".bat", StringComparison.OrdinalIgnoreCase));
@@ -161,10 +169,14 @@ namespace AuraWindows.Core
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true,
-                StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+                StandardInputEncoding = Utf8NoBom,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
+
+            // Suppress noisy terminal/color warnings in headless CLI invocations
+            psi.Environment["NO_COLOR"] = "1";
+            psi.Environment["TERM"] = "xterm-256color";
 
             bool isBatchWrapper = exePath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
                 || exePath.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
@@ -225,19 +237,24 @@ namespace AuraWindows.Core
                 }
             }
             catch { }
+            lock (AgyStderrBuf) AgyStderrBuf.Clear();
             _agySessionTurns = 0;
         }
 
-        private static Process StartPersistentAgyProcess(string exePath, string cliModel)
+        private static Process StartPersistentAgyProcess(string exePath, string cliModel, bool useJsonSchema)
         {
             EnsureTmpAndSchema();
             var args = new List<string>
             {
                 "--input-format", "stream-json",
                 "--output-format", "stream-json",
-                "--mode", "plan",
-                "--json-schema", SchemaPath
+                "--add-dir", TmpDir
             };
+            if (useJsonSchema)
+            {
+                args.Add("--json-schema");
+                args.Add(SchemaPath);
+            }
             if (!string.IsNullOrWhiteSpace(cliModel))
             {
                 args.Add("--model");
@@ -246,13 +263,32 @@ namespace AuraWindows.Core
 
             var psi = CreateCliStartInfo(exePath, args, TmpDir);
             var proc = Process.Start(psi) ?? throw new InvalidOperationException("agy Prozess konnte nicht gestartet werden.");
+
+            lock (AgyStderrBuf) AgyStderrBuf.Clear();
+            proc.ErrorDataReceived += (_, e) =>
+            {
+                if (e.Data == null) return;
+                lock (AgyStderrBuf)
+                {
+                    if (AgyStderrBuf.Length > 4000) AgyStderrBuf.Remove(0, 2000);
+                    AgyStderrBuf.AppendLine(e.Data);
+                }
+            };
+            proc.BeginErrorReadLine();
+
             _agySessionModel = cliModel.Trim();
+            _agySessionUsesSchema = useJsonSchema;
             _agySessionTurns = 0;
             return proc;
         }
 
+        private static string GetRecentAgyStderr()
+        {
+            lock (AgyStderrBuf) return AgyStderrBuf.ToString().Trim();
+        }
+
         // =========================================================================
-        // 1. GUI PLANNING STEP VIA ANTIGRAVITY CLI (Persistent stream-json + Single-shot fallback)
+        // 1. GUI PLANNING STEP VIA ANTIGRAVITY CLI (Persistent stream-json + Schema-Free Fallback)
         // =========================================================================
         public static async Task<GeminiStepResponse> RequestNextStepAgyAsync(
             AuraConfig cfg,
@@ -270,22 +306,21 @@ namespace AuraWindows.Core
                 ? "\n\n[AKTUELLER SCREENSHOT]: @screen.jpg (liegt im Arbeitsverzeichnis als screen.jpg — analysiere ihn visuell falls nötig)."
                 : "";
 
-            string fullPrompt = $"{systemInstruction}\n\n{userPrompt}{visionHint}\n\nWICHTIG: Antworte AUSSCHLIESSLICH mit dem geforderten AURA-JSON-Objekt (keine Datei-Änderungen oder Shell-Befehle direkt ausführen — gib stattdessen Aktionen im JSON zurück).";
+            string fullPrompt = $"{systemInstruction}\n\n{userPrompt}{visionHint}\n\nWICHTIG: Führe in diesem Planungs-Schritt KEINE eigenen Shell-Befehle oder Datei-Tools aus, sondern antworte AUSSCHLIESSLICH mit dem geforderten AURA-JSON-Objekt!";
 
-            // Try fast persistent stream-json session first (avoids cold start on every GUI step!)
+            // Attempt 1: Persistent stream-json with BOM-free --json-schema
             try
             {
-                return await RunAgyPersistentTurnAsync(exePath, cfg.CliModel ?? "", fullPrompt, onStatus, ct);
+                return await RunAgyPersistentTurnAsync(exePath, cfg.CliModel ?? "", fullPrompt, useJsonSchema: true, onStatus, ct);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex1)
             {
-                throw;
-            }
-            catch (Exception streamEx)
-            {
-                AuraStorage.DebugLog("CLI", $"agy stream-json Fallback auf Einzellauf ({streamEx.Message})");
+                AuraStorage.DebugLog("CLI", $"agy stream-json (Schema) Fallback: {TrimErr(ex1.Message)}");
                 ShutdownPersistentSession();
-                return await RunAgySingleShotAsync(exePath, cfg.CliModel ?? "", fullPrompt, ct);
+
+                // Attempt 2: Persistent stream-json WITHOUT --json-schema (ParseStepResponse still extracts strict JSON!)
+                return await RunAgyPersistentTurnAsync(exePath, cfg.CliModel ?? "", fullPrompt, useJsonSchema: false, onStatus, ct);
             }
         }
 
@@ -293,28 +328,32 @@ namespace AuraWindows.Core
             string exePath,
             string cliModel,
             string fullPrompt,
+            bool useJsonSchema,
             Action<string> onStatus,
             CancellationToken ct)
         {
             await AgySessionLock.WaitAsync(ct);
             try
             {
-                // Recycle persistent session every 14 turns or if model changed to keep context lean & fast
                 if (_agySessionProc == null || _agySessionProc.HasExited
                     || !string.Equals(_agySessionModel, cliModel.Trim(), StringComparison.OrdinalIgnoreCase)
+                    || _agySessionUsesSchema != useJsonSchema
                     || _agySessionTurns >= 14)
                 {
                     ShutdownPersistentSession();
-                    _agySessionProc = StartPersistentAgyProcess(exePath, cliModel);
+                    _agySessionProc = StartPersistentAgyProcess(exePath, cliModel, useJsonSchema);
                 }
 
                 var proc = _agySessionProc;
                 using var turnCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                turnCts.CancelAfter(60000);
+                turnCts.CancelAfter(65000);
                 using var killReg = turnCts.Token.Register(() =>
                 {
                     try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
                 });
+
+                // Clear stderr buffer before this turn
+                lock (AgyStderrBuf) AgyStderrBuf.Clear();
 
                 var msgObj = new JsonObject
                 {
@@ -334,7 +373,7 @@ namespace AuraWindows.Core
                 while (!turnCts.IsCancellationRequested)
                 {
                     string? line = await proc.StandardOutput.ReadLineAsync(turnCts.Token);
-                    if (line == null) break; // Process exited
+                    if (line == null) break;
 
                     string trimmed = line.Trim();
                     if (string.IsNullOrEmpty(trimmed) || !trimmed.StartsWith('{')) continue;
@@ -360,13 +399,19 @@ namespace AuraWindows.Core
                         }
                         else if (ev == "result" || root.TryGetProperty("structured_output", out _) || root.TryGetProperty("response", out _))
                         {
-                            string status = GetJsonStr(root, "status");
+                            // In stream-json mode, result fields live inside root["result"]!
+                            JsonElement payloadRoot = (root.TryGetProperty("result", out var nested) && nested.ValueKind == JsonValueKind.Object)
+                                ? nested
+                                : root;
+
+                            string status = GetJsonStr(payloadRoot, "status");
                             if (status.Equals("ERROR", StringComparison.OrdinalIgnoreCase) || status.Equals("FAILED", StringComparison.OrdinalIgnoreCase))
                             {
-                                streamError = ExtractEnvelopeError(root);
+                                streamError = ExtractEnvelopeError(payloadRoot);
                                 break;
                             }
-                            finalJsonPayload = ExtractAgyResultPayload(root);
+
+                            finalJsonPayload = ExtractAgyResultPayload(payloadRoot);
                             if (string.IsNullOrWhiteSpace(finalJsonPayload) && textDeltaSb.Length > 0)
                                 finalJsonPayload = textDeltaSb.ToString();
                             break;
@@ -385,8 +430,8 @@ namespace AuraWindows.Core
 
                 if (string.IsNullOrWhiteSpace(finalJsonPayload))
                 {
-                    string stderr = "";
-                    try { if (proc.HasExited) stderr = await proc.StandardError.ReadToEndAsync(); } catch { }
+                    await Task.Delay(60, CancellationToken.None);
+                    string stderr = GetRecentAgyStderr();
                     throw new Exception(string.IsNullOrWhiteSpace(stderr)
                         ? "Keine Antwort aus agy stream-json erhalten."
                         : $"agy beendet: {TrimErr(stderr)}");
@@ -401,36 +446,6 @@ namespace AuraWindows.Core
             {
                 AgySessionLock.Release();
             }
-        }
-
-        private static async Task<GeminiStepResponse> RunAgySingleShotAsync(
-            string exePath,
-            string cliModel,
-            string fullPrompt,
-            CancellationToken ct)
-        {
-            EnsureTmpAndSchema();
-            var args = new List<string>
-            {
-                "--input-format", "text",
-                "--output-format", "json",
-                "--mode", "plan",
-                "--json-schema", SchemaPath
-            };
-            if (!string.IsNullOrWhiteSpace(cliModel))
-            {
-                args.Add("--model");
-                args.Add(cliModel.Trim());
-            }
-
-            var (exitCode, stdout, stderr) = await RunCliProcessWithStdinAsync(exePath, args, TmpDir, fullPrompt, 60000, ct);
-            if (exitCode != 0 && string.IsNullOrWhiteSpace(stdout))
-                throw new Exception($"agy Exit {exitCode}: {TrimErr(stderr)}");
-
-            string payload = ExtractJsonEnvelopeResponse(stdout, stderr, exitCode, "agy");
-            var parsed = GeminiClient.ParseStepResponse(payload);
-            parsed.UsedModel = string.IsNullOrWhiteSpace(cliModel) ? "agy-cli" : $"agy:{cliModel.Trim()}";
-            return parsed;
         }
 
         // =========================================================================
@@ -467,7 +482,6 @@ namespace AuraWindows.Core
 
             var (exitCode, stdout, stderr) = await RunCliProcessWithStdinAsync(exePath, args, TmpDir, stdinContent, 65000, ct);
 
-            // Retry once without --approval-mode plan if an older gemini-cli version doesn't recognize it
             if (exitCode != 0 && stderr.Contains("approval-mode", StringComparison.OrdinalIgnoreCase))
             {
                 var fallbackArgs = new List<string> { "-p", shortDirective, "--output-format", "json" };
@@ -537,15 +551,23 @@ namespace AuraWindows.Core
             }
             promptSb.AppendLine("\nAUFTRAG:");
             promptSb.AppendLine(taskDescription.Trim());
-            promptSb.AppendLine("\nFühre alle nötigen Dateierstellungen, Konfigurationen und Terminal-Befehle sauber und vollständig aus. Antworte am Ende mit einer klaren, knappen Zusammenfassung auf Deutsch, was erledigt wurde (und ob ggf. noch ein manueller GUI-Schritt nötig ist).");
+            promptSb.AppendLine("\nFühre alle nötigen Dateierstellungen, Konfigurationen und PowerShell-Befehle sauber und vollständig aus. Antworte am Ende mit einer klaren, knappen Zusammenfassung auf Deutsch, was erledigt wurde (und ob ggf. noch ein manueller GUI-Schritt nötig ist).");
+
+            string fullTaskPrompt = promptSb.ToString();
+            EnsureTmpAndSchema();
 
             var args = new List<string>();
+            string stdinPayload = "";
+
             if (toolLabel == "agy")
             {
+                // Use stream-json stdin so long prompts work cleanly on Windows & --add-dir writes to real workDir!
                 args.Add("--input-format");
-                args.Add("text");
+                args.Add("stream-json");
                 args.Add("--output-format");
                 args.Add("stream-json");
+                args.Add("--add-dir");
+                args.Add(workDir);
                 if (cfg.CliAutoApprove)
                 {
                     args.Add("--dangerously-skip-permissions");
@@ -560,6 +582,13 @@ namespace AuraWindows.Core
                     args.Add("--model");
                     args.Add(cfg.CliModel.Trim());
                 }
+
+                var msgObj = new JsonObject
+                {
+                    ["event"] = "user",
+                    ["message"] = new JsonObject { ["content"] = fullTaskPrompt }
+                };
+                stdinPayload = msgObj.ToJsonString() + "\n";
             }
             else
             {
@@ -574,6 +603,7 @@ namespace AuraWindows.Core
                     args.Add("-m");
                     args.Add(cfg.CliModel.Trim());
                 }
+                stdinPayload = fullTaskPrompt;
             }
 
             onLiveUpdate($"Starte {toolLabel} CLI-Agent…");
@@ -594,7 +624,7 @@ namespace AuraWindows.Core
             var stderrTask = proc.StandardError.ReadToEndAsync();
             try
             {
-                await proc.StandardInput.WriteAsync(promptSb.ToString());
+                await proc.StandardInput.WriteAsync(stdinPayload);
                 await proc.StandardInput.FlushAsync();
                 proc.StandardInput.Close();
             }
@@ -642,14 +672,18 @@ namespace AuraWindows.Core
                             }
                             else if (ev == "result" || root.TryGetProperty("response", out _))
                             {
-                                string status = GetJsonStr(root, "status");
+                                JsonElement payloadRoot = (root.TryGetProperty("result", out var nested) && nested.ValueKind == JsonValueKind.Object)
+                                    ? nested
+                                    : root;
+
+                                string status = GetJsonStr(payloadRoot, "status");
                                 if (status.Equals("ERROR", StringComparison.OrdinalIgnoreCase) || status.Equals("FAILED", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    errFromStream = ExtractEnvelopeError(root);
+                                    errFromStream = ExtractEnvelopeError(payloadRoot);
                                 }
                                 else
                                 {
-                                    string r = ExtractAgyResultPayload(root);
+                                    string r = ExtractAgyResultPayload(payloadRoot);
                                     if (!string.IsNullOrWhiteSpace(r)) finalResponse = r;
                                 }
                             }
@@ -730,7 +764,7 @@ namespace AuraWindows.Core
             string prompt = "Transkribiere die Audiodatei @voice.wav exakt als reinen deutschen Text ohne Anführungszeichen, Kommentare oder Erklärungen. Schreibe App- und Produktnamen korrekt (z.B. PowerPoint, Blender, Google Drive, Firefox, VS Code). Falls nur Stille zu hören ist, antworte komplett leer.";
 
             var args = isAgy
-                ? new List<string> { "-p", prompt, "--output-format", "json", "--mode", "plan" }
+                ? new List<string> { "--output-format", "json", "--add-dir", TmpDir, "-p", prompt }
                 : new List<string> { "-p", prompt, "--output-format", "json", "--approval-mode", "plan" };
 
             var (exitCode, stdout, stderr) = await RunCliProcessWithStdinAsync(exe, args, TmpDir, "", 25000, ct);
@@ -749,7 +783,7 @@ namespace AuraWindows.Core
         }
 
         // =========================================================================
-        // 5. CONNECTION TEST FOR SETTINGS UI
+        // 5. CONNECTION TEST FOR SETTINGS UI (Verifies real --json-schema path for agy!)
         // =========================================================================
         public static async Task<(bool Ok, string Message)> TestCliAsync(AuraConfig cfg)
         {
@@ -761,7 +795,7 @@ namespace AuraWindows.Core
 
             EnsureTmpAndSchema();
             var args = tool == "agy"
-                ? new List<string> { "-p", "Antworte nur mit OK.", "--output-format", "json", "--mode", "plan" }
+                ? new List<string> { "--output-format", "json", "--json-schema", SchemaPath }
                 : new List<string> { "-p", "Antworte nur mit OK.", "--output-format", "json", "--approval-mode", "plan" };
 
             if (!string.IsNullOrWhiteSpace(cfg.CliModel))
@@ -769,17 +803,22 @@ namespace AuraWindows.Core
                 args.Add(tool == "agy" ? "--model" : "-m");
                 args.Add(cfg.CliModel.Trim());
             }
+            if (tool == "agy")
+            {
+                args.Add("-p");
+                args.Add("Antworte exakt im JSON-Schema mit thought='OK', actions=[], done=true, fail=false, summary='OK'.");
+            }
 
-            using var cts = new CancellationTokenSource(25000);
+            using var cts = new CancellationTokenSource(30000);
             try
             {
-                var (exitCode, stdout, stderr) = await RunCliProcessWithStdinAsync(exe, args, TmpDir, "", 25000, cts.Token);
+                var (exitCode, stdout, stderr) = await RunCliProcessWithStdinAsync(exe, args, TmpDir, "", 30000, cts.Token);
                 if (exitCode != 0 && string.IsNullOrWhiteSpace(stdout))
                     return (false, $"{tool} Exit {exitCode}: {TrimErr(stderr)}");
 
                 _ = ExtractJsonEnvelopeResponse(stdout, stderr, exitCode, tool);
-                string modelLabel = string.IsNullOrWhiteSpace(cfg.CliModel) ? "Standard-Modell" : cfg.CliModel.Trim();
-                return (true, $"Verbunden via {tool} CLI ({modelLabel})");
+                string modelLabel = string.IsNullOrWhiteSpace(cfg.CliModel) ? "CLI-Standard" : cfg.CliModel.Trim();
+                return (true, $"Verbunden via {tool} CLI ({modelLabel}, Schema OK)");
             }
             catch (Exception ex)
             {
@@ -840,7 +879,6 @@ namespace AuraWindows.Core
             if (string.IsNullOrWhiteSpace(raw))
                 throw new Exception($"{toolName} lieferte keine Ausgabe (Exit {exitCode}): {TrimErr(stderr)}");
 
-            // Handle possible preamble lines before JSON object
             int firstBrace = raw.IndexOf('{');
             int lastBrace = raw.LastIndexOf('}');
             if (firstBrace >= 0 && lastBrace > firstBrace)
@@ -850,24 +888,26 @@ namespace AuraWindows.Core
                 {
                     using var doc = JsonDocument.Parse(jsonCandidate);
                     var root = doc.RootElement;
+                    JsonElement payloadRoot = (root.TryGetProperty("result", out var nested) && nested.ValueKind == JsonValueKind.Object)
+                        ? nested
+                        : root;
 
-                    string status = GetJsonStr(root, "status");
+                    string status = GetJsonStr(payloadRoot, "status");
                     if (status.Equals("ERROR", StringComparison.OrdinalIgnoreCase) || status.Equals("FAILED", StringComparison.OrdinalIgnoreCase))
-                        throw new Exception($"{toolName} Fehler: {ExtractEnvelopeError(root)}");
+                        throw new Exception($"{toolName} Fehler: {ExtractEnvelopeError(payloadRoot)}");
 
-                    if (root.TryGetProperty("error", out var errProp) && errProp.ValueKind != JsonValueKind.Null && errProp.ValueKind != JsonValueKind.Undefined)
+                    if (payloadRoot.TryGetProperty("error", out var errProp) && errProp.ValueKind != JsonValueKind.Null && errProp.ValueKind != JsonValueKind.Undefined)
                     {
                         string em = errProp.ValueKind == JsonValueKind.String ? (errProp.GetString() ?? "") : errProp.ToString();
                         if (!string.IsNullOrWhiteSpace(em))
                             throw new Exception($"{toolName} Fehler: {TrimErr(em)}");
                     }
 
-                    string extracted = ExtractAgyResultPayload(root);
+                    string extracted = ExtractAgyResultPayload(payloadRoot);
                     if (!string.IsNullOrWhiteSpace(extracted)) return extracted;
 
-                    // If the root JSON itself already IS the AURA step object (contains "actions" & "thought")
-                    if (root.TryGetProperty("actions", out _) && root.TryGetProperty("thought", out _))
-                        return jsonCandidate;
+                    if (payloadRoot.TryGetProperty("actions", out _) && payloadRoot.TryGetProperty("thought", out _))
+                        return payloadRoot.GetRawText();
                 }
                 catch (JsonException) { }
             }
@@ -892,7 +932,7 @@ namespace AuraWindows.Core
             if (root.TryGetProperty("result", out var res))
             {
                 if (res.ValueKind == JsonValueKind.String) return res.GetString() ?? "";
-                if (res.ValueKind == JsonValueKind.Object) return res.GetRawText();
+                if (res.ValueKind == JsonValueKind.Object) return ExtractAgyResultPayload(res);
             }
 
             if (root.TryGetProperty("text", out var txt) && txt.ValueKind == JsonValueKind.String)
@@ -923,6 +963,8 @@ namespace AuraWindows.Core
                 if (!string.IsNullOrWhiteSpace(val))
                     return val.Length > 72 ? val[..72] + "…" : val;
             }
+            if (root.TryGetProperty("step_update", out var su) && su.ValueKind == JsonValueKind.Object)
+                return ExtractStepHint(su);
             if (root.TryGetProperty("step", out var st) && st.ValueKind == JsonValueKind.Object)
                 return ExtractStepHint(st);
             return "";
@@ -936,8 +978,22 @@ namespace AuraWindows.Core
 
         private static string TrimErr(string s)
         {
-            string clean = (s ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
-            return clean.Length > 180 ? clean[..180] + "…" : clean;
+            if (string.IsNullOrWhiteSpace(s)) return "";
+            // Strip noisy CLI startup warnings (e.g. 256-color / Ripgrep) so the real error line stays visible!
+            var meaningful = s
+                .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim())
+                .Where(l => !string.IsNullOrWhiteSpace(l)
+                    && !l.StartsWith("Warning: 256-color", StringComparison.OrdinalIgnoreCase)
+                    && !l.StartsWith("Ripgrep is not available", StringComparison.OrdinalIgnoreCase)
+                    && !l.Contains("DeprecationWarning", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            string chosen = meaningful.Count > 0
+                ? string.Join(" | ", meaningful.TakeLast(3))
+                : s.Replace("\r", " ").Replace("\n", " ").Trim();
+
+            return chosen.Length > 200 ? chosen[..200] + "…" : chosen;
         }
     }
 }
