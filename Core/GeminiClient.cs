@@ -20,7 +20,7 @@ namespace AuraWindows.Core
         };
 
         private static readonly string SystemInstruction = """
-Du bist AURA v1.1.1, ein schneller, strukturierter Windows-11-Desktop-Agent (3-Stufen-Architektur: Native Windows Tools -> Windows UI Automation -> Smart Vision & Maus/Tastatur).
+Du bist AURA v1.2, ein schneller, strukturierter Windows-11-Desktop-Agent (3-Stufen-Architektur: Native Windows Tools -> Windows UI Automation -> Smart Vision & Maus/Tastatur).
 
 1. DIREKTANTWORT BEI REINER WISSENSFRAGE (0 KLICKS — NIEMALS IN GEMINI/CHATGPT-TAB TIPPEN!):
 - Wenn der Nutzer eine reine Wissens-, Erklär-, Anleitungs-, Rechen- oder Übersetzungsfrage stellt (z. B. "Wie kann ich Blender mit Gemini verbinden?"), die KEINE konkrete PC-Aktion verlangt: Antworte SOFORT in Runde 1 mit "done": true, "actions": [] und der vollständigen, klaren Antwort in "summary"!
@@ -38,7 +38,10 @@ Du bist AURA v1.1.1, ein schneller, strukturierter Windows-11-Desktop-Agent (3-S
 - Zwischenablage schreiben: {"action":"clipboard_write","text":"Text..."}
 - Medien/Lautstärke steuern: {"action":"media_control","command":"play_pause"|"next"|"prev"|"volume_up"|"volume_down"|"mute"} (prüfe vorher MEDIEN: SPIELT GERADE / PAUSIERT!)
 - Windows-11-Einstellungen öffnen: {"action":"open_settings","target":"wifi"|"bluetooth"|"sound"|"display"|"apps"|"update"|"battery"|"notifications"}
-- PowerShell-Befehl (nur wenn nötig, Nutzer bestätigt vorher!): {"action":"run_powershell","command":"Get-Date"}
+- PowerShell-Befehl (einzelner kurzer Befehl, Nutzer bestätigt vorher!): {"action":"run_powershell","command":"Get-Date"}
+- HYBRID CLI-DELEGATION (STÄRKSTES TOOL FÜR MEHRSTUFIGE SETUPS & SYSTEM-AUFGABEN!): {"action":"delegate_cli","text":"Klare Aufgabenbeschreibung inkl. aller relevanten Schritte/Links aus NOTIZBLOCK","path":"optionaler Zielordner"}
+  * NUTZE "delegate_cli" BEVORZUGT für: CLI-/MCP-/Add-on-Setups (z. B. Blender-MCP, Gemini CLI konfigurieren), Software-/Paket-Installationen, Config-Dateien schreiben, Skripte/Code erstellen, komplexe Datei-Umbauten oder mehrstufige Developer-Workflows!
+  * Der lokale CLI-Agent (agy/gemini) erledigt Dateien, Befehle und Fehlerkorrekturen direkt im Hintergrund — 10× zuverlässiger als 40 GUI-Klicks! Lies bei Browser-Anleitungen zuerst die wichtigen Schritte/Befehle in "save_note" und übergib dann den kompletten Auftrag an "delegate_cli".
 
 3. HUMAN-IN-THE-LOOP & PRÄFERENZ-GEDÄCHTNIS:
 - Rückfrage bei echter Unklarheit: {"action":"ask_user","text":"Welche Datei oder welches Format möchtest du verwenden?"} (pausiert kurz und liefert die Antwort des Nutzers direkt zurück).
@@ -86,7 +89,7 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
   "thought": "Genau 1 klarer Satz auf Deutsch.",
   "actions": [
     {
-      "action": "open_app" | "focus_window" | "open_url" | "search_web" | "open_folder" | "list_files" | "read_file" | "create_file" | "clipboard_write" | "media_control" | "open_settings" | "run_powershell" | "ask_user" | "handover" | "remember_preference" | "click" | "double_click" | "right_click" | "click_at" | "drag" | "type" | "hotkey" | "scroll" | "wait",
+      "action": "open_app" | "focus_window" | "open_url" | "search_web" | "open_folder" | "list_files" | "read_file" | "create_file" | "clipboard_write" | "media_control" | "open_settings" | "run_powershell" | "delegate_cli" | "ask_user" | "handover" | "remember_preference" | "click" | "double_click" | "right_click" | "click_at" | "drag" | "type" | "hotkey" | "scroll" | "wait",
       "id": null,
       "text": "",
       "query": "",
@@ -189,6 +192,57 @@ VERLAUF:
 UI-ELEMENTE ({snapshot.Elements.Count}):
 {(elemSb.Length > 0 ? elemSb.ToString().TrimEnd() : "(Keine UIA-Elemente — nutze Tools, Hotkeys oder Vision click_at)")}
 """;
+
+            string backend = (cfg.BackendMode ?? "agy").Trim().ToLowerInvariant();
+            if (backend == "agy" || backend == "gemini")
+            {
+                string primaryCli = backend;
+                string secondaryCli = backend == "agy" ? "gemini" : "agy";
+                Exception? cliErr = null;
+
+                try
+                {
+                    if (primaryCli == "agy")
+                        return await CliBackend.RequestNextStepAgyAsync(cfg, SystemInstruction, userPrompt, snapshot.ScreenshotBase64, onStatus, ct);
+                    else
+                        return await CliBackend.RequestNextStepGeminiAsync(cfg, SystemInstruction, userPrompt, snapshot.ScreenshotBase64, ct);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    cliErr = ex;
+                    string shortMsg = ex.Message.Length > 85 ? ex.Message[..85] : ex.Message;
+                    AuraStorage.DebugLog("CLI", $"{primaryCli} Fehler: {shortMsg}");
+
+                    // Try secondary local CLI automatically if installed!
+                    if (CliBackend.DetectCliPath(secondaryCli) != null)
+                    {
+                        onStatus($"{primaryCli} fehlgeschlagen – wechsle auf {secondaryCli} CLI…");
+                        try
+                        {
+                            if (secondaryCli == "agy")
+                                return await CliBackend.RequestNextStepAgyAsync(cfg, SystemInstruction, userPrompt, snapshot.ScreenshotBase64, onStatus, ct);
+                            else
+                                return await CliBackend.RequestNextStepGeminiAsync(cfg, SystemInstruction, userPrompt, snapshot.ScreenshotBase64, ct);
+                        }
+                        catch (OperationCanceledException) { throw; }
+                        catch (Exception ex2)
+                        {
+                            AuraStorage.DebugLog("CLI", $"{secondaryCli} Fehler: {ex2.Message}");
+                            cliErr = ex2;
+                        }
+                    }
+                }
+
+                // Optional fallback to Direct Gemini HTTP API if enabled and API key is configured
+                if (!cfg.FallbackToApi || string.IsNullOrWhiteSpace(cfg.ApiKey))
+                    throw cliErr ?? new Exception($"Lokales CLI-Backend ({backend}) fehlgeschlagen.");
+
+                onStatus("CLI nicht erreichbar – Fallback auf Gemini API…");
+            }
+
+            if (string.IsNullOrWhiteSpace(cfg.ApiKey))
+                throw new Exception("Kein Gemini API-Key hinterlegt (und kein CLI-Backend aktiv).");
 
             string activeModel = AuraStorage.SelectModelForPhase(cfg, phase);
             var triedThisCall = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -363,11 +417,18 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
 
         public static async Task<(bool Ok, string TextOrError)> TranscribeAudioAsync(AuraConfig cfg, byte[] wavBytes, CancellationToken ct = default)
         {
-            if (string.IsNullOrWhiteSpace(cfg.ApiKey))
-                return (false, "Kein Gemini API-Key hinterlegt.");
             if (wavBytes == null || wavBytes.Length < 100)
                 return (false, "");
 
+            bool preferCli = !string.Equals(cfg.BackendMode, "api", StringComparison.OrdinalIgnoreCase);
+
+            // If pure CLI mode without API key, transcribe directly via local CLI (@voice.wav)
+            if (string.IsNullOrWhiteSpace(cfg.ApiKey))
+            {
+                return await CliBackend.TranscribeAudioViaCliAsync(cfg, wavBytes, ct);
+            }
+
+            // When API key is present, direct HTTP audio transcription is fastest (~1s), with CLI fallback!
             string audioBase64 = Convert.ToBase64String(wavBytes);
             string[] audioModels = { "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash" };
             string lastErr = "Transkription fehlgeschlagen.";
@@ -380,7 +441,12 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
                 lastErr = res.TextOrError;
             }
 
-            // Fallback if all preferred audio models were cooling down
+            if (preferCli)
+            {
+                var cliRes = await CliBackend.TranscribeAudioViaCliAsync(cfg, wavBytes, ct);
+                if (cliRes.Ok) return cliRes;
+            }
+
             return await TryTranscribeWithModelAsync(cfg.ApiKey, "gemini-3.1-flash-lite", audioBase64, ct);
         }
 
@@ -457,6 +523,11 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
 
         public static async Task<(bool Ok, string Message)> TestConnectionAsync(AuraConfig cfg)
         {
+            string mode = (cfg.BackendMode ?? "agy").Trim().ToLowerInvariant();
+            if (mode == "agy" || mode == "gemini")
+            {
+                return await CliBackend.TestCliAsync(cfg);
+            }
             if (string.IsNullOrWhiteSpace(cfg.ApiKey)) return (false, "Bitte zuerst einen API-Key eingeben.");
             using var cts = new CancellationTokenSource(15000);
             try
@@ -565,7 +636,7 @@ UI-ELEMENTE ({snapshot.Elements.Count}):
             }
         }
 
-        private static GeminiStepResponse ParseStepResponse(string rawText)
+        internal static GeminiStepResponse ParseStepResponse(string rawText)
         {
             string cleaned = rawText.Trim();
             if (cleaned.StartsWith("```json", StringComparison.OrdinalIgnoreCase)) cleaned = cleaned[7..];

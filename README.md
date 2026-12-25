@@ -1,13 +1,11 @@
-# AURA — Native Windows 11 AI Agent (v1.1.1)
+# AURA — Native Windows 11 Hybrid CLI + Desktop AI Agent (v1.2.0)
 
-Systemweiter KI-Agent für Windows 11 (C# / .NET 8 WPF + Windows UI Automation + Smart Vision + Win32 `SendInput` + Natives `winmm.dll` Audio-Recording + Windows Core Audio Medien-Status).
+Systemweiter KI-Agent für Windows 11 (C# / .NET 8 WPF) mit **Hybrid-Architektur**:
+- **Lokale CLI als Haupt-Backend:** Läuft direkt über **Antigravity CLI (`agy`)** (persistente `stream-json`-Session + `--json-schema`) oder **Gemini CLI (`gemini`)** über deinen eingeloggten Google-Account – ganz ohne instabilen Free-Tier-API-Key (Direkte Gemini HTTP-API bleibt als optionaler Fallback erhalten).
+- **Hybrid-Delegation (`delegate_cli`):** Komplexe Setups, Datei-/Code-Arbeiten, Paket-Installationen und Konfigurationen (z. B. Blender-MCP / Gemini-CLI-Setup) delegiert AURA direkt an den lokalen CLI-Agenten mit Live-Fortschritt in der Gedankenblase und Safety-Guard-Bestätigung.
+- **Native Windows-GUI-Steuerung:** Windows UI Automation (inkl. `[TITELLEISTE]`-Erkennung), Smart Vision mit automatischem 10%-Koordinatenraster, Pixel-Diff-Sensor, Win32 `SendInput` (inkl. deutscher OEM-Shortcuts wie `Ctrl+,`), Core Audio Medien-Status, natives `winmm.dll`-Mikrofon und organischer Top-Edge-Wellen-Orb (`Alt+A`).
 
-## Highlights in v1.1.1 (Master-Parität mit Browser v1.1.1 & Android v2.1.0)
-- **Human-in-the-Loop (`ask_user` & `handover`):** Aktive Rückfragen direkt im Overlay (Text + natives Mikrofon) sowie nicht-fokussierende Übergabe-Pille bei Login, 2FA, Captcha, Payment oder UAC.
-- **Dauerhaftes Präferenz-Gedächtnis (`remember_preference`):** Speichert wiederkehrende Nutzer-Vorlieben dedupliziert ganz oben im Profil (mit Anti-Spam-Regel) und synchronisiert live mit dem Einstellungsfenster.
-- **Smart-Done & Fehler-Schutz (`anyActionFailed`):** Blockiert `done: true` bei fehlgeschlagenen Teilaktionen oder reinem Scrollen/Warten, erkennt `ComboBox`-Auswahlen sauber, schützt Buchungen/Reservierungen im Safety-Guard und erlaubt 600-Zeichen-Summaries.
-- **5%-Koordinaten-Raster & ID-Normalisierung:** Erkennt leicht versetzte Wiederholungs- und Ping-Pong-Klicks zuverlässig als Schleife.
-- **Windows-Medien-Status (`MediaStatusHelper`):** Meldet live über Core Audio (`IAudioMeterInformation` + `IAudioSessionManager2`), ob Medien gerade laufen (`SPIELT GERADE`) oder pausiert sind (`PAUSIERT`).
-- **Prompt-Regeln & Werte-Logging:** Datums-Jahr-Treue, Plattform-Treue, Vergleichs-Regel und vollständiges Logging eingetragener Textwerte gegen doppeltes Ausfüllen.
-- **Debug-Konsole mit `.txt`-Export** zusätzlich zum Kopier-Button.
-- **Organischer Top-Edge-Wellen-Orb (`Alt+A`), Pause + Live-Zwischenrufe, Smart-Cooldown & 6er-Modell-Pool** aus v1.0.3.
+## Einrichtung
+1. In PowerShell sicherstellen, dass `agy` (via `agy login`) oder `gemini` eingeloggt ist.
+2. `AURA.exe` starten → im System-Tray unter **Einstellungen** das gewünschte KI-Backend (`Antigravity CLI (agy)`, `Gemini CLI (gemini)` oder `Direkte Gemini API`) wählen und **Backend testen** klicken.
+3. Mit **`Alt + A`** AURA jederzeit vom oberen Bildschirmrand hervorholen.

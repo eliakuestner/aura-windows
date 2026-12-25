@@ -48,7 +48,9 @@ namespace AuraWindows
             Task.Run(() => DeviceScanner.GetOrScanProfile());
 
             var cfg = AuraStorage.LoadConfig();
-            if (string.IsNullOrWhiteSpace(cfg.ApiKey))
+            bool hasAnyCli = CliBackend.DetectCliPath("agy") != null || CliBackend.DetectCliPath("gemini") != null;
+            if ((cfg.BackendMode == "api" && string.IsNullOrWhiteSpace(cfg.ApiKey))
+                || (cfg.BackendMode != "api" && !hasAnyCli && string.IsNullOrWhiteSpace(cfg.ApiKey)))
             {
                 OpenSettingsWindow();
             }
@@ -110,6 +112,7 @@ namespace AuraWindows
         private void ExitApp()
         {
             try { _engine?.Stop(silent: true); } catch { }
+            try { CliBackend.ShutdownPersistentSession(); } catch { }
             try
             {
                 if (_trayIcon != null)
@@ -129,6 +132,7 @@ namespace AuraWindows
 
         protected override void OnExit(ExitEventArgs e)
         {
+            try { CliBackend.ShutdownPersistentSession(); } catch { }
             try { _trayIcon?.Dispose(); } catch { }
             base.OnExit(e);
         }

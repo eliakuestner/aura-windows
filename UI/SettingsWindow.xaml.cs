@@ -56,6 +56,15 @@ namespace AuraWindows.UI
         private void LoadUiFromConfig()
         {
             var cfg = AuraStorage.LoadConfig();
+            CfgBackendMode.SelectedIndex = (cfg.BackendMode ?? "agy").Trim().ToLowerInvariant() switch
+            {
+                "gemini" => 1,
+                "api" => 2,
+                _ => 0
+            };
+            CfgCliModel.Text = cfg.CliModel ?? "";
+            CfgCliAutoApprove.IsChecked = cfg.CliAutoApprove;
+            CfgFallbackApi.IsChecked = cfg.FallbackToApi;
             CfgApiKey.Password = cfg.ApiKey;
             CfgMaxRounds.Text = cfg.MaxRounds.ToString();
             CfgKnowledge.Text = cfg.UserKnowledge;
@@ -75,6 +84,12 @@ namespace AuraWindows.UI
                 "gemini-4-hydrogen" => 5,
                 _ => 0
             };
+
+            Task.Run(() =>
+            {
+                string summary = CliBackend.GetCliAvailabilitySummary();
+                Dispatcher.BeginInvoke(() => TxtCliStatus.Text = summary);
+            });
 
             RefreshStats();
         }
@@ -97,9 +112,14 @@ namespace AuraWindows.UI
         private AuraConfig ReadUiConfig()
         {
             var existing = AuraStorage.LoadConfig();
+            string selectedBackend = (CfgBackendMode.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "agy";
             string selectedModel = (CfgModel.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "gemini-3.1-flash-lite";
             int maxRounds = int.TryParse(CfgMaxRounds.Text.Trim(), out int mr) ? Math.Clamp(mr, 4, 30) : 15;
 
+            existing.BackendMode = selectedBackend;
+            existing.CliModel = CfgCliModel.Text.Trim();
+            existing.CliAutoApprove = CfgCliAutoApprove.IsChecked == true;
+            existing.FallbackToApi = CfgFallbackApi.IsChecked == true;
             existing.ApiKey = CfgApiKey.Password.Trim();
             existing.Model = selectedModel;
             existing.MaxRounds = maxRounds;
@@ -139,6 +159,7 @@ namespace AuraWindows.UI
         {
             var cfg = ReadUiConfig();
             AuraStorage.SaveConfig(cfg);
+            CliBackend.ShutdownPersistentSession();
             _onConfigSaved();
             TxtStatus.Text = "✓ Gespeichert.";
             TxtStatus.Foreground = new SolidColorBrush(Color.FromRgb(110, 231, 183));

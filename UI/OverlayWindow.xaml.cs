@@ -327,9 +327,10 @@ namespace AuraWindows.UI
             }
 
             var cfg = AuraStorage.LoadConfig();
-            if (string.IsNullOrWhiteSpace(cfg.ApiKey))
+            bool hasCli = CliBackend.DetectCliPath("agy") != null || CliBackend.DetectCliPath("gemini") != null;
+            if (string.IsNullOrWhiteSpace(cfg.ApiKey) && !hasCli)
             {
-                OnToast("Kein Gemini API-Key hinterlegt – bitte in den Einstellungen eintragen.", "error");
+                OnToast("Kein API-Key und keine lokale CLI ('agy'/'gemini') gefunden – bitte Einstellungen prüfen.", "error");
                 return;
             }
 

@@ -7,6 +7,10 @@ namespace AuraWindows.Models
 {
     public sealed class AuraConfig
     {
+        public string BackendMode { get; set; } = "agy"; // agy | gemini | api
+        public string CliModel { get; set; } = "";
+        public bool CliAutoApprove { get; set; } = false;
+        public bool FallbackToApi { get; set; } = true;
         public string ApiKey { get; set; } = "";
         public string Model { get; set; } = "gemini-3.1-flash-lite";
         public bool AutoRouting { get; set; } = true;

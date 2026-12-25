@@ -145,9 +145,18 @@ namespace AuraWindows.Core
         {
             Stop(silent: true);
             var cfg = AuraStorage.LoadConfig();
-            if (string.IsNullOrWhiteSpace(cfg.ApiKey))
+            string mode = (cfg.BackendMode ?? "agy").Trim().ToLowerInvariant();
+            if (mode == "api" && string.IsNullOrWhiteSpace(cfg.ApiKey))
             {
-                _ui.OnToast("Kein Gemini API-Key hinterlegt – bitte im System-Tray unter Einstellungen eintragen.", "error");
+                _ui.OnToast("Kein Gemini API-Key hinterlegt – bitte in den Einstellungen eintragen oder auf agy/gemini CLI wechseln.", "error");
+                return;
+            }
+            if ((mode == "agy" || mode == "gemini")
+                && CliBackend.DetectCliPath(mode) == null
+                && CliBackend.DetectCliPath(mode == "agy" ? "gemini" : "agy") == null
+                && string.IsNullOrWhiteSpace(cfg.ApiKey))
+            {
+                _ui.OnToast($"Weder '{mode}' CLI gefunden noch ein API-Key hinterlegt – bitte Einstellungen prüfen.", "error");
                 return;
             }
 
@@ -416,7 +425,7 @@ namespace AuraWindows.Core
 
                         // Capture pre-batch screen fingerprint for real visual-change verification on GUI actions
                         bool batchHasGuiOnly = actions.Any(a => a.Action is "click" or "click_at" or "double_click" or "right_click" or "drag" or "hotkey" or "shortcut" or "press")
-                            && !actions.Any(a => a.Action is "open_app" or "focus_window" or "open_url" or "search_web" or "open_folder" or "list_files" or "read_file" or "create_file" or "clipboard_write" or "media_control" or "open_settings" or "run_powershell" or "ask_user" or "handover" or "remember_preference");
+                            && !actions.Any(a => a.Action is "open_app" or "focus_window" or "open_url" or "search_web" or "open_folder" or "list_files" or "read_file" or "create_file" or "clipboard_write" or "media_control" or "open_settings" or "run_powershell" or "delegate_cli" or "ask_user" or "handover" or "remember_preference");
                         byte[]? beforeFp = (batchHasGuiOnly && (isVisionOnlyApp || actions.Any(a => a.Action == "click_at")))
                             ? ScreenCapture.CaptureFingerprint(snap.MonitorBounds)
                             : null;
@@ -558,6 +567,33 @@ namespace AuraWindows.Core
                                         if (!okPs) { Stop(silent: false); return; }
                                     }
                                     toolRes = await WindowsTools.RunPowerShellAsync(psCmd);
+                                    break;
+                                }
+                                case "delegate_cli":
+                                {
+                                    string cliTask = string.IsNullOrWhiteSpace(act.Text) ? act.Command : act.Text;
+                                    if (string.IsNullOrWhiteSpace(cliTask)) cliTask = rawGoal;
+                                    if (cfg.SafetyGuard)
+                                    {
+                                        string preview = cliTask.Length > 58 ? cliTask[..58] + "…" : cliTask;
+                                        bool okCli = await _ui.AskConfirmAsync($"CLI-Agent starten: „{preview}“?");
+                                        if (!okCli) { Stop(silent: false); return; }
+                                    }
+                                    toolRes = await CliBackend.RunDelegatedTaskAsync(
+                                        cfg,
+                                        cliTask,
+                                        act.Path,
+                                        notes,
+                                        liveStep =>
+                                        {
+                                            if (!IsPaused)
+                                                _ui.OnHudUpdate(true, round, maxRounds, liveStep, "acting");
+                                        },
+                                        ct);
+                                    if (toolRes.Success && !string.IsNullOrWhiteSpace(toolRes.Log))
+                                    {
+                                        notes.Add(toolRes.Log.Length > 800 ? toolRes.Log[..800] : toolRes.Log);
+                                    }
                                     break;
                                 }
                             }
